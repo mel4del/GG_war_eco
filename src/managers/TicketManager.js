@@ -4,7 +4,8 @@ const {
   ButtonStyle,
   PermissionFlagsBits,
   ChannelType,
-  StringSelectMenuBuilder
+  StringSelectMenuBuilder,
+  EmbedBuilder
 } = require("discord.js");
 const fs = require('fs').promises;
 const path = require('path');
@@ -38,6 +39,92 @@ class TicketManager {
     const disabledCategories = getDisabledSaleCategories(guildId);
     return this.getArticles().filter(a => !disabledCategories.has(ARTICLES_DB[a.id]?.cat));
   };
+
+  async sendArticleCatalog(channel, articles) {
+    const imageDirectory = path.join(__dirname, '..', '..', 'assets');
+    const findImage = async (filename) => {
+      for (const directory of [imageDirectory, path.join(imageDirectory, 'vehicles')]) {
+        const imagePath = path.join(directory, filename);
+        try {
+          const info = await fs.stat(imagePath);
+          if (info.isFile()) return imagePath;
+          console.error(`[catalogue] Image non valide : ${imagePath}`);
+        } catch (error) {
+          if (error.code !== 'ENOENT') console.error(`[catalogue] Impossible de lire ${imagePath}:`, error);
+        }
+      }
+      return null;
+    };
+    const images = await Promise.all(articles.map(async (article) => {
+      if (article.id === 'LH / Bowhead') {
+        const [lh, bowhead] = await Promise.all([findImage('LH.png'), findImage('Bowhead.png')]);
+        if (lh || bowhead) return [{ label: 'LH', path: lh }, { label: 'Bowhead', path: bowhead }];
+        const combined = await findImage('LH _ Bowhead.png');
+        return combined ? [{ label: article.label, path: combined }] : [{ label: 'LH', path: null }, { label: 'Bowhead', path: null }];
+      }
+      const filename = `${article.label.replace(/[<>:"/\\|?*]/g, '_')}.png`;
+      return [{ label: article.label, path: await findImage(filename) }];
+    }));
+    let canAttach = true;
+    if (images.some(group => group.some(image => image.path))) {
+      let permissions = channel.permissionsFor(this.client.user.id);
+      if (!permissions) {
+        try {
+          const member = await channel.guild.members.fetch(this.client.user.id);
+          permissions = channel.permissionsFor(member);
+        } catch (error) {
+          console.error('[catalogue] Impossible de vérifier les permissions du bot :', error);
+        }
+      }
+      canAttach = Boolean(permissions?.has(PermissionFlagsBits.AttachFiles));
+    }
+    if (!canAttach) console.error('[catalogue] Le bot ne peut pas joindre les images dans ce salon.');
+
+    let firstMessage = true;
+    let embeds = [];
+    let files = [];
+    const sendEmbeds = async () => {
+      if (!embeds.length) return;
+      await channel.send({
+        ...(firstMessage ? { content: '📷 **Catalogue des articles**' } : {}),
+        embeds,
+        ...(files.length ? { files } : {})
+      });
+      firstMessage = false;
+      embeds = [];
+      files = [];
+    };
+    for (let i = 0; i < articles.length; i++) {
+      const article = articles[i];
+      if (article.id === 'LH / Bowhead' && images[i].length === 2) {
+        await sendEmbeds();
+        const available = images[i].filter(image => image.path && canAttach);
+        const missing = images[i].filter(image => !image.path).map(image => image.label);
+        let content = `${firstMessage ? '📷 **Catalogue des articles**\n\n' : ''}**${article.label}**\n${this.getPriceLabel(article.id)}`;
+        if (available.length) content += `\nImages : ${available.map(image => image.label).join(' | ')}`;
+        if (missing.length) content += `\n⚠️ Image non disponible : ${missing.join(', ')}.`;
+        if (!canAttach) content += '\n⚠️ Le bot ne peut pas joindre les images.';
+        await channel.send({
+          content,
+          ...(available.length ? { files: available.map((image, index) => ({ attachment: image.path, name: `article-${i}-${index}.png` })) } : {})
+        });
+        firstMessage = false;
+        continue;
+      }
+      const embed = new EmbedBuilder().setTitle(article.label);
+      let description = this.getPriceLabel(article.id);
+      if (images[i][0].path && canAttach) {
+        const name = `article-${i}.png`;
+        files.push({ attachment: images[i][0].path, name });
+        embed.setImage(`attachment://${name}`);
+      } else {
+        description += canAttach ? '\n⚠️ Image non disponible.' : '\n⚠️ Le bot ne peut pas joindre les images.';
+      }
+      embeds.push(embed.setDescription(description));
+      if (embeds.length === 10) await sendEmbeds();
+    }
+    await sendEmbeds();
+  }
 
   async renderCart(userId) {
     const cart = await this.cartManager.getCart(userId);
@@ -228,8 +315,15 @@ class TicketManager {
     const checkoutRow = new ActionRowBuilder().addComponents(checkoutBtn, closeTicketBtn);
 
     try {
+      let catalogWarning = '';
+      try {
+        await this.sendArticleCatalog(channel, availableArticles);
+      } catch (error) {
+        console.error('[catalogue] Impossible d’afficher le catalogue :', error);
+        catalogWarning = '\n\n⚠️ Le catalogue illustré n’a pas pu être affiché. Contactez un administrateur.';
+      }
       await channel.send({
-        content: `<@${user.id}> Ton ticket a été créé — bienvenue !\n\n🧾 **Selection des articles**\n\n${await this.renderCart(channel.id)}`,
+        content: `<@${user.id}> Ton ticket a été créé — bienvenue !\n\n🧾 **Selection des articles**\n\n${await this.renderCart(channel.id)}${catalogWarning}`,
         components: [addRow, removeRow, checkoutRow]
       });
 

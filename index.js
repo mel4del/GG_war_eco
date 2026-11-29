@@ -19,6 +19,8 @@ const client = new Client({
 console.log("✅ Client Discord créé");
 const buttonsHandler = require("./src/interactions/buttons");
 const commandsHandler = require("./src/interactions/commands");
+const { isTicketChannel, extractMentions } = require("./src/data/ticketAccessManager");
+const { addUserToTemporaryRole, grantRoleAccessToChannel, getTemporaryRole } = require("./src/data/temporaryRoleManager");
 console.log("✅ Handlers chargés");
 
 const resolvedToken = process.env.DISCORD_TOKEN;
@@ -46,6 +48,57 @@ client.on("interactionCreate", async (interaction) => {
         try { if (interaction.channel) await interaction.channel.send('❌ Erreur interne lors du traitement de l\'interaction.').catch(() => {}); } catch (e2) {}
       }
     }
+  }
+});
+
+// 🔗 Listener pour ajouter automatiquement les utilisateurs mentionnés au ticket (via rôle temporaire)
+console.log("✅ [startup] Listener messageCreate enregistré");
+client.on("messageCreate", async (message) => {
+  try {
+    // Ignorer les messages du bot
+    if (message.author.id === client.user.id) return;
+
+    // Vérifier si le message est dans un ticket
+    if (!isTicketChannel(message.channel)) return;
+
+    // Extraire le numéro du ticket du topic (format: ticket:22)
+    const topic = message.channel.topic || '';
+    const ticketMatch = topic.match(/ticket:(\d+)/);
+    if (!ticketMatch) {
+      console.log(`[ticket-access] ⚠️ Numéro de ticket non trouvé dans ${message.channel.name}`);
+      return;
+    }
+    const ticketNumber = Number(ticketMatch[1]);
+
+    // Extraire les mentions du message
+    const mentionedUserIds = extractMentions(message);
+    if (mentionedUserIds.size === 0) return;
+
+    console.log(`[ticket-access] 🔍 Mentions trouvées dans ${message.channel.name}: ${Array.from(mentionedUserIds).join(', ')}`);
+
+    // Ajouter chaque utilisateur mentionné au rôle temporaire du ticket
+    let addedCount = 0;
+    for (const userId of mentionedUserIds) {
+      try {
+        const added = await addUserToTemporaryRole(message.guild, userId, ticketNumber);
+        if (added) {
+          addedCount++;
+        }
+      } catch (err) {
+        console.error(`[ticket-access] ❌ Erreur lors de l'ajout de l'utilisateur ${userId}:`, err.message);
+      }
+    }
+
+    // Notifier si au moins un utilisateur a été ajouté
+    if (addedCount > 0) {
+      try {
+        await message.react('✅');
+      } catch (err) {
+        console.warn(`[ticket-access] ⚠️ Impossible d'ajouter la réaction ✅:`, err.message);
+      }
+    }
+  } catch (err) {
+    console.error(`[ticket-access] ❌ Erreur générale dans messageCreate:`, err.message);
   }
 });
 

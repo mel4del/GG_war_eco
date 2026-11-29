@@ -383,7 +383,8 @@ module.exports = (client) => {
           { name: 'Voir la config', value: 'view' },
           { name: 'Modifier limite véhicules', value: 'set_max_vehicles' },
           { name: 'Modifier prix max paiement spécial', value: 'set_max_special_price' },
-          { name: 'Modifier nombre validateurs', value: 'set_max_validators' }
+          { name: 'Modifier nombre validateurs', value: 'set_max_validators' },
+          { name: 'Modifier nombre de slots parking', value: 'set_max_parking_slots' }
         )
     )
     .addIntegerOption(option =>
@@ -711,6 +712,7 @@ module.exports = (client) => {
             `📦 Max véhicules par commande: **${config.limits.max_vehicles_per_order}**\n` +
             `💰 Prix max paiement spécial: **${formatNumber(config.limits.max_special_price)}** GG\n` +
             `✅ Nombre max validateurs: **${config.limits.max_payment_validators}**\n` +
+            `🅿️ Nombre de slots parking: **${config.parking.max_slots}**\n` +
             `🔒 Paiement spécial autorisé: **${config.payment.allow_special_payment ? 'OUI' : 'NON'}**\n` +
             `🔄 Prévention doublons paiement: **${config.payment.prevent_duplicate_validation ? 'OUI' : 'NON'}**`
         });
@@ -767,9 +769,26 @@ module.exports = (client) => {
           content: `✅ Nombre de validateurs mis à jour: **${value}**`
         });
       }
+
+      if (action === 'set_max_parking_slots') {
+        if (value > 1000) {
+          return await interaction.editReply({
+            content: '❌ Le nombre de slots ne peut pas dépasser 1000.'
+          });
+        }
+        const success = await updateConfig('parking.max_slots', value);
+        if (!success) {
+          return await interaction.editReply({
+            content: '❌ Impossible de sauvegarder la configuration.'
+          });
+        }
+        return await interaction.editReply({
+          content: `✅ Nombre de slots parking mis à jour: **${value}**`
+        });
+      }
     }
 
-    
+    if (interaction.commandName === 'war_eco_recu') {
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const member = interaction.member;
       if (!isSellerMember(member)) {

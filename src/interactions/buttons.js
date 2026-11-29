@@ -9,7 +9,7 @@ const { getBlockedResources } = require("./commands");
 const { ARTICLES_DB, getArticlePriceBreakdown } = require("../data/articleCatalog");
 const { getConfigValue } = require("../data/configManager");
 const { isPaymentLocked, lockPayment, unlockPayment } = require("../data/paymentLockManager");
-const { addCoBuyer, getCoBuyers, clearCoBuyers } = require("../data/coBuyersManager");
+const { createTemporaryRole, grantRoleAccessToChannel, getTemporaryRole } = require("../data/temporaryRoleManager");
 
 // instance unique pour conserver les paniers entre interactions
 const cartManager = new CartManager();
@@ -371,9 +371,23 @@ const sendSellerReceiptRequest = async (channel, identity, required, paymentSumm
     [confirmationRow]
   );
 
+  const session = paymentSessions.get(channel.id);
+  
+  // Supprimer le message de paiement précédent s'il existe
+  if (session?.receipt?.messageId) {
+    try {
+      const oldMsg = await channel.messages.fetch(session.receipt.messageId);
+      if (oldMsg) await oldMsg.delete();
+    } catch (err) {
+      const code = err?.code || err?.rawError?.code;
+      if (code !== 10008 && code !== 50001) {
+        console.warn('[payments] failed to delete old receipt message', err);
+      }
+    }
+  }
+
   const sent = await channel.send(confirmationPayload);
   receipt.messageId = sent.id;
-  const session = paymentSessions.get(channel.id);
   if (session) {
     session.receipt = receipt;
     session.additionalResources = {};
@@ -469,9 +483,10 @@ async function _sendPaymentDetailsMessage(interaction, session) {
   const blocked = getBlockedResources(interaction.guildId);
   const availableResources = PAYMENT_RESOURCE_ORDER.filter(resourceKey => !blocked.has(resourceKey));
 
-  const validateBtn = new ButtonBuilder()
-    .setCustomId('validate_payment_resources')
-    .setLabel('✅ Valider le paiement')
+  // 🔄 Au lieu d'avoir un bouton "Valider", envoyer directement la demande au vendeur
+  const sendToVendorBtn = new ButtonBuilder()
+    .setCustomId('send_to_vendor')
+    .setLabel('📤 Envoyer au vendeur')
     .setStyle(ButtonStyle.Success);
 
   const resetResourceBtn = new ButtonBuilder()
@@ -509,10 +524,10 @@ async function _sendPaymentDetailsMessage(interaction, session) {
     }).join('\n');
 
     const paymentPayload = {
-      content: `💰 **À payer (en une seule fois):** ${requiredText}\n\nChoisis **Paiement normal** pour fournir exactement ces ressources, ou **Paiement spécial** pour proposer une autre offre au responsable. Les paiements en plusieurs fois ne sont pas prévus.\n\n📦 **Ressources actuelles:**\n${resourcesSummary}\n\n**Total ressources:** ${formatNumber(totalRounded)} GG | **Différence:** ${diff >= 0 ? '+' : ''}${formatNumber(diff)} GG${blockedInfo}\n\n💡 Clique sur "✅ Valider le paiement" quand le paiement complet est prêt.`,
+      content: `💰 **À payer (en une seule fois):** ${requiredText}\n\nChoisis **Paiement normal** pour fournir exactement ces ressources, ou **Paiement spécial** pour proposer une autre offre au responsable. Les paiements en plusieurs fois ne sont pas prévus.\n\n📦 **Ressources actuelles:**\n${resourcesSummary}\n\n**Total ressources:** ${formatNumber(totalRounded)} GG | **Différence:** ${diff >= 0 ? '+' : ''}${formatNumber(diff)} GG${blockedInfo}\n\n💡 Clique sur "📤 Envoyer au vendeur" pour confirmer le paiement.`,
       components: [
         new ActionRowBuilder().addComponents(buildPaymentTypeMenu()),
-        new ActionRowBuilder().addComponents(resetResourceBtn, validateBtn, closeTicketBtn),
+        new ActionRowBuilder().addComponents(resetResourceBtn, sendToVendorBtn, closeTicketBtn),
       ]
     };
 
@@ -1000,7 +1015,7 @@ module.exports = async (interaction, client) => {
     // Parent
     channelUpdates.parent = process.env.ID_CATEGORY_PAYMENT || '1458764274305335367';
 
-    // Permissions
+    // Permissions - Récupérer les permissions existantes et les préserver
     const sellerRoleId = process.env.SELLER_ROLE_ID;
     const overwrites = [
       { id: ownerId, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] },
@@ -1013,6 +1028,11 @@ module.exports = async (interaction, client) => {
       const sellerRole = interaction.guild.roles.cache.find(r => (r.name || '').toLowerCase() === 'vendeur');
       if (sellerRole) overwrites.push({ id: sellerRole.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] });
     }
+
+    // 🔗 Les co-acheteurs sont maintenant gérés via un rôle temporaire
+    // (créé lors de la mention et accordé au ticket peu importe la catégorie)
+
+
     channelUpdates.permissionOverwrites = overwrites;
 
     // Nom & Topic
@@ -1030,11 +1050,36 @@ module.exports = async (interaction, client) => {
       console.error('[tickets] failed to prepare name/topic updates', e);
     }
 
-    // 3. Application des mises à jour en UN SEUL appel (évite les rate limits et les blocages)
+    // 3. Application des mises à jour du parent/nom/topic EN PREMIER
     try {
-      await interaction.channel.edit(channelUpdates);
+      const basicUpdates = {
+        parent: channelUpdates.parent,
+        name: channelUpdates.name,
+        topic: channelUpdates.topic
+      };
+      await interaction.channel.edit(basicUpdates);
+      console.log(`[ticket-access] ✅ Ticket déplacé vers catégorie paiement`);
     } catch (err) {
-      console.error('[tickets] Erreur lors de la mise à jour du salon (parent/perms/name/topic) :', err);
+      console.error('[tickets] Erreur lors du déplacement du ticket:', err);
+    }
+
+    // 4. CRÉER ET ACCORDER LE RÔLE TEMPORAIRE AU TICKET
+    try {
+      await new Promise(resolve => setTimeout(resolve, 300)); // Petit délai pour que Discord synchronise
+      
+      // Appliquer les permissions de base (propriétaire, bot, vendeur, everyone)
+      await interaction.channel.edit({ permissionOverwrites: overwrites });
+      console.log(`[ticket-access] ✅ Permissions de base appliquées après déplacement`);
+      
+      // Créer et accorder le rôle temporaire (cela résout le problème des permissions qui s'étreignent)
+      await new Promise(resolve => setTimeout(resolve, 200));
+      const tempRole = await createTemporaryRole(interaction.guild, ticketNumber);
+      if (tempRole) {
+        await grantRoleAccessToChannel(interaction.channel, tempRole);
+        console.log(`[temp-role] ✅ Rôle temporaire ${tempRole.name} accordé au ticket`);
+      }
+    } catch (err) {
+      console.error('[ticket-access] ❌ Erreur lors de l\'application des permissions/rôles:', err);
     }
 
     // remember ticket number in session map for later steps
@@ -1539,9 +1584,6 @@ module.exports = async (interaction, client) => {
       
       // Déverrouiller le paiement - finalisé avec succès
       unlockPayment(interaction.channel.id);
-      
-      // Nettoyer les co-acheteurs après le paiement
-      await clearCoBuyers(interaction.channel.id);
     } catch (err) {
       console.error('[payments] error confirming payment', err);
       unlockPayment(interaction.channel.id);
@@ -1575,6 +1617,18 @@ module.exports = async (interaction, client) => {
     if (!isSeller && !isOwner) {
       await interaction.editReply({ content: "❌ Seul le créateur du ticket ou un vendeur peut le fermer." });
       return;
+    }
+
+    // 🔗 Nettoyer le rôle temporaire du ticket avant de le supprimer
+    try {
+      const ticketMatch = interaction.channel.topic?.match(/ticket:(\d+)/);
+      if (ticketMatch) {
+        const ticketNumber = Number(ticketMatch[1]);
+        const { deleteTemporaryRole } = require("../data/temporaryRoleManager");
+        await deleteTemporaryRole(interaction.guild, ticketNumber);
+      }
+    } catch (err) {
+      console.warn('[temp-role] ⚠️ Erreur lors du nettoyage du rôle temporaire:', err.message);
     }
 
     try {
@@ -2109,9 +2163,9 @@ module.exports = async (interaction, client) => {
     const blocked = getBlockedResources(interaction.guildId);
     const availableResources = PAYMENT_RESOURCE_ORDER.filter(resourceKey => !blocked.has(resourceKey));
 
-    const validateBtn = new ButtonBuilder()
-      .setCustomId('validate_payment_resources')
-      .setLabel('✅ Valider le paiement')
+    const sendToVendorBtn = new ButtonBuilder()
+      .setCustomId('send_to_vendor')
+      .setLabel('📤 Envoyer au vendeur')
       .setStyle(ButtonStyle.Success);
 
     const resetResourceBtn = new ButtonBuilder()
@@ -2149,10 +2203,10 @@ module.exports = async (interaction, client) => {
     }).join('\n');
 
     await safeRespond({
-      content: `💰 **À payer (en une seule fois):** ${requiredText}\n\nChoisis **Paiement normal** pour fournir exactement ces ressources, ou **Paiement spécial** pour proposer une autre offre au responsable. Les paiements en plusieurs fois ne sont pas prévus.\n\n📦 **Ressources actuelles:**\n${resourcesSummary}\n\n💡 Clique sur "✅ Valider le paiement" quand le paiement complet est prêt.`,
+      content: `💰 **À payer (en une seule fois):** ${requiredText}\n\nChoisis **Paiement normal** pour fournir exactement ces ressources, ou **Paiement spécial** pour proposer une autre offre au responsable. Les paiements en plusieurs fois ne sont pas prévus.\n\n📦 **Ressources actuelles:**\n${resourcesSummary}\n\n**Total ressources:** ${formatNumber(totalRounded)} GG | **Différence:** ${diff >= 0 ? '+' : ''}${formatNumber(diff)} GG${blockedInfo}\n\n💡 Clique sur "📤 Envoyer au vendeur" pour confirmer le paiement.`,
       components: [
         new ActionRowBuilder().addComponents(buildPaymentTypeMenu()),
-        new ActionRowBuilder().addComponents(resetResourceBtn, validateBtn, closeTicketBtn),
+        new ActionRowBuilder().addComponents(resetResourceBtn, sendToVendorBtn, closeTicketBtn),
       ],
       flags: MessageFlags.Ephemeral
     });
@@ -2466,99 +2520,111 @@ module.exports = async (interaction, client) => {
   // validate payment resources
   if (
     (interaction.isButton() && interaction.customId === 'validate_payment_resources')
+    || (interaction.isButton() && interaction.customId === 'send_to_vendor')
     || (interaction.isStringSelectMenu()
       && interaction.customId === 'select_payment_type'
       && interaction.values[0] === 'special')
   ) {
-    const session = paymentSessions.get(interaction.channel.id);
-    if (!session) return await safeRespond({ content: "❌ Aucune session de paiement trouvée.", flags: MessageFlags.Ephemeral });
-
-    if (session.ownerId && session.ownerId !== interaction.user.id) {
-      return await safeRespond({ content: "❌ Seul le propriétaire du ticket peut valider le paiement.", flags: MessageFlags.Ephemeral });
-    }
-
-    const identity = await getOwnerIdentity(interaction.guild, session.ownerId);
-    if (identity.regiment === 'Inconnu') {
-      return await safeRespond({
-        content: "❌ **Erreur** : Tu dois avoir un nom/pseudo contenant ton régiment entre crochets (exemple : `[NomRegiment]`) avant de valider le paiement.",
-        flags: MessageFlags.Ephemeral
+    // 🔒 Verrouiller le canal pour éviter les validations multiples
+    const channelId = interaction.channel.id;
+    if (paymentFormLocks.has(channelId)) {
+      return await safeRespond({ 
+        content: "⏳ Un paiement est déjà en cours de traitement. Attends un instant...", 
+        flags: MessageFlags.Ephemeral 
       });
     }
+    paymentFormLocks.add(channelId);
 
-    session.regiment = identity.regiment;
-    session.payerUsername = identity.payerUsername;
+    try {
+      const session = paymentSessions.get(interaction.channel.id);
+      if (!session) return await safeRespond({ content: "❌ Aucune session de paiement trouvée.", flags: MessageFlags.Ephemeral });
 
-    const resourceCounts = session.paymentResources || {
-      composants: 0,
-      rare_metal: 0
-    };
+      if (session.ownerId && session.ownerId !== interaction.user.id) {
+        return await safeRespond({ content: "❌ Seul le propriétaire du ticket peut valider le paiement.", flags: MessageFlags.Ephemeral });
+      }
 
-    // Calculer le total GG des ressources
-    const resourceGG = PAYMENT_RESOURCE_ORDER.reduce(
-      (total, key) => total + (resourceCounts[key] || 0) * RATES[key],
-      0
-    );
+      const identity = await getOwnerIdentity(interaction.guild, session.ownerId);
+      if (identity.regiment === 'Inconnu') {
+        return await safeRespond({
+          content: "❌ **Erreur** : Tu dois avoir un nom/pseudo contenant ton régiment entre crochets (exemple : `[NomRegiment]`) avant de valider le paiement.",
+          flags: MessageFlags.Ephemeral
+        });
+      }
 
-    const resourceGGRounded = Math.round(resourceGG * 10) / 10;
-    const providedSum = resourceGGRounded;
-    const required = Number(session.total) || 0;
-    const resourceDeficits = Object.entries(session.requiredResources || {})
-      .filter(([key, quantity]) => (resourceCounts[key] || 0) < quantity)
-      .map(([key, quantity]) => `${formatNumber(quantity - (resourceCounts[key] || 0))} ${key}`);
-    const diff = resourceDeficits.length > 0
-      ? -1
-      : Math.round((providedSum - required) * 10) / 10;
+      session.regiment = identity.regiment;
+      session.payerUsername = identity.payerUsername;
 
-    let annotation = '';
-    const detail = `📊 Détail — Ressources fournies: ${formatNumber(resourceGGRounded)} GG, Requis: ${formatNumber(required)} GG, Diff: ${formatNumber(diff)} GG`;
-
-    const EPS = 0.0001;
-    if (resourceDeficits.length > 0) {
-      annotation = `⚠️ Ressources insuffisantes : ${resourceDeficits.join(', ')}`;
-    } else if (Math.abs(diff) < EPS) {
-      annotation = '✅ Paiement exact';
-    } else if (diff > EPS) {
-      annotation = `✅ Surpaiement de ${formatNumber(diff)} GG`;
-    } else {
-      annotation = `⚠️ Sous-paiement de ${formatNumber(Math.abs(diff))} GG`;
-    }
-
-    console.log(`[payments] ${detail}`);
-
-    // Construire le récapitulatif
-    const resourceLines = PAYMENT_RESOURCE_ORDER
-      .filter(key => resourceCounts[key] > 0)
-      .map(key => {
-        const config = PAYMENT_RESOURCE_CONFIG[key];
-        return `• **${config.label}:** ${formatNumber(resourceCounts[key])}`;
-      });
-
-    const paymentSummary = resourceLines.length > 0
-      ? resourceLines.join('\n')
-      : '• Aucune ressource fournie';
-
-    session.paymentSummary = paymentSummary;
-    session.annotation = annotation;
-    session.providedSum = providedSum;
-
-    paymentSessions.set(interaction.channel.id, session);
-
-    if (diff < -EPS) {
-      session.pendingPayment = {
-        providedSum,
-        required,
-        paymentSummary,
-        annotation
+      const resourceCounts = session.paymentResources || {
+        composants: 0,
+        rare_metal: 0
       };
+
+      // Calculer le total GG des ressources
+      const resourceGG = PAYMENT_RESOURCE_ORDER.reduce(
+        (total, key) => total + (resourceCounts[key] || 0) * RATES[key],
+        0
+      );
+
+      const resourceGGRounded = Math.round(resourceGG * 10) / 10;
+      const providedSum = resourceGGRounded;
+      const required = Number(session.total) || 0;
+      const resourceDeficits = Object.entries(session.requiredResources || {})
+        .filter(([key, quantity]) => (resourceCounts[key] || 0) < quantity)
+        .map(([key, quantity]) => `${formatNumber(quantity - (resourceCounts[key] || 0))} ${key}`);
+      const diff = resourceDeficits.length > 0
+        ? -1
+        : Math.round((providedSum - required) * 10) / 10;
+
+      let annotation = '';
+      const detail = `📊 Détail — Ressources fournies: ${formatNumber(resourceGGRounded)} GG, Requis: ${formatNumber(required)} GG, Diff: ${formatNumber(diff)} GG`;
+
+      const EPS = 0.0001;
+      if (resourceDeficits.length > 0) {
+        annotation = `⚠️ Ressources insuffisantes : ${resourceDeficits.join(', ')}`;
+      } else if (Math.abs(diff) < EPS) {
+        annotation = '✅ Paiement exact';
+      } else if (diff > EPS) {
+        annotation = `✅ Surpaiement de ${formatNumber(diff)} GG`;
+      } else {
+        annotation = `⚠️ Sous-paiement de ${formatNumber(Math.abs(diff))} GG`;
+      }
+
+      console.log(`[payments] ${detail}`);
+
+      // Construire le récapitulatif
+      const resourceLines = PAYMENT_RESOURCE_ORDER
+        .filter(key => resourceCounts[key] > 0)
+        .map(key => {
+          const config = PAYMENT_RESOURCE_CONFIG[key];
+          return `• **${config.label}:** ${formatNumber(resourceCounts[key])}`;
+        });
+
+      const paymentSummary = resourceLines.length > 0
+        ? resourceLines.join('\n')
+        : '• Aucune ressource fournie';
+
+      session.paymentSummary = paymentSummary;
+      session.annotation = annotation;
+      session.providedSum = providedSum;
+
       paymentSessions.set(interaction.channel.id, session);
 
-      const approveLowerBtn = new ButtonBuilder()
-        .setCustomId('validate_lower_price')
-        .setLabel('✅ Accepter le montant')
-        .setStyle(ButtonStyle.Success);
+      if (diff < -EPS) {
+        session.pendingPayment = {
+          providedSum,
+          required,
+          paymentSummary,
+          annotation
+        };
+        paymentSessions.set(interaction.channel.id, session);
 
-      const refuseLowerBtn = new ButtonBuilder()
-        .setCustomId('refuse_lower_price')
+        const approveLowerBtn = new ButtonBuilder()
+          .setCustomId('validate_lower_price')
+          .setLabel('✅ Accepter le montant')
+          .setStyle(ButtonStyle.Success);
+
+        const refuseLowerBtn = new ButtonBuilder()
+          .setCustomId('refuse_lower_price')
         .setLabel('❌ Refuser le montant')
         .setStyle(ButtonStyle.Danger);
 
@@ -2607,6 +2673,12 @@ module.exports = async (interaction, client) => {
       if (code !== 10008) {
         console.warn('[payments] failed to remove submitted payment controls', err);
       }
+    }
+
+    } finally {
+      // 🔒 Libérer le verrouillage du paiement
+      paymentFormLocks.delete(channelId);
+      console.log(`[payments] ✅ Verrouillage libéré pour le canal ${channelId}`);
     }
 
     return;
