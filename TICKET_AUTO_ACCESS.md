@@ -1,5 +1,7 @@
 # 🔗 Accès automatique aux tickets via mentions
 
+> Documentation historique : le rôle est désormais propre à l'identifiant du salon, pas au numéro du ticket. Les anciens accès partagés sont retirés au démarrage et les co-acheteurs doivent être mentionnés à nouveau. Voir [Co-acheteurs](README.md#co-acheteurs) pour le fonctionnement actuel.
+
 **Date**: 2026-11-29  
 **Version**: 2.1  
 **Statut**: ✅ Complétée

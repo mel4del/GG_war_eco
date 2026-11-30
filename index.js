@@ -1,4 +1,6 @@
 require("dotenv").config({ override: true });
+const fs = require("fs");
+const path = require("path");
 console.log("🔄 Chargement des modules...");
 const { Client, GatewayIntentBits, Events, MessageFlags } = require("discord.js");
 console.log("✅ Discord.js chargé");
@@ -20,10 +22,26 @@ console.log("✅ Client Discord créé");
 const buttonsHandler = require("./src/interactions/buttons");
 const commandsHandler = require("./src/interactions/commands");
 const { isTicketChannel, extractMentions } = require("./src/data/ticketAccessManager");
-const { addUserToTemporaryRole, grantRoleAccessToChannel, getTemporaryRole } = require("./src/data/temporaryRoleManager");
+const { addUserToTemporaryRole, removeLegacyTicketAccess } = require("./src/data/temporaryRoleManager");
 console.log("✅ Handlers chargés");
 
 const resolvedToken = process.env.DISCORD_TOKEN;
+const coBuyerMigrations = new Map();
+const ensureCoBuyerMigration = (guild) => {
+  if (!coBuyerMigrations.has(guild.id)) {
+    coBuyerMigrations.set(guild.id, removeLegacyTicketAccess(guild));
+  }
+  return coBuyerMigrations.get(guild.id);
+};
+
+const vehicleImageDirectory = path.join(__dirname, "assets", "vehicles");
+const vehicleImageFiles = fs.readdirSync(vehicleImageDirectory)
+  .filter(filename => /\.png$/i.test(filename))
+  .sort((a, b) => a.localeCompare(b));
+console.log("🖼️ [startup] Chemins des images du catalogue :");
+for (const filename of vehicleImageFiles) {
+  console.log(`  - ${path.join(vehicleImageDirectory, filename)}`);
+}
 
 client.on("interactionCreate", async (interaction) => {
   // Lightweight log to confirm the bot receives interactions
@@ -61,18 +79,15 @@ client.on("messageCreate", async (message) => {
     // Vérifier si le message est dans un ticket
     if (!isTicketChannel(message.channel)) return;
 
-    // Extraire le numéro du ticket du topic (format: ticket:22)
-    const topic = message.channel.topic || '';
-    const ticketMatch = topic.match(/ticket:(\d+)/);
-    if (!ticketMatch) {
-      console.log(`[ticket-access] ⚠️ Numéro de ticket non trouvé dans ${message.channel.name}`);
-      return;
-    }
-    const ticketNumber = Number(ticketMatch[1]);
-
     // Extraire les mentions du message
     const mentionedUserIds = extractMentions(message);
     if (mentionedUserIds.size === 0) return;
+
+    if (!await ensureCoBuyerMigration(message.guild)) {
+      console.error(`[ticket-access] Ajout des co-acheteurs impossible : anciens accès non sécurisés sur ${message.guild.id}.`);
+      await message.reply("❌ Impossible d'ajouter les co-acheteurs : la sécurisation des anciens accès a échoué. Contactez un administrateur.");
+      return;
+    }
 
     console.log(`[ticket-access] 🔍 Mentions trouvées dans ${message.channel.name}: ${Array.from(mentionedUserIds).join(', ')}`);
 
@@ -80,7 +95,7 @@ client.on("messageCreate", async (message) => {
     let addedCount = 0;
     for (const userId of mentionedUserIds) {
       try {
-        const added = await addUserToTemporaryRole(message.guild, userId, ticketNumber);
+        const added = await addUserToTemporaryRole(message.channel, userId);
         if (added) {
           addedCount++;
         }
@@ -115,6 +130,9 @@ client.once(Events.ClientReady, async (c) => {
   clearTimeout(loginTimeout);
   clearInterval(progressInterval);
   console.log(`✅ Connecté en tant que ${c.user.tag} après ${Math.round((Date.now() - startTime) / 1000)}s`);
+  for (const guild of c.guilds.cache.values()) {
+    ensureCoBuyerMigration(guild);
+  }
   
   // Initialiser les commandes slash
   try {

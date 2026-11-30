@@ -3,6 +3,7 @@ const fs = require('fs').promises;
 const path = require('path');
 const { ARTICLES_DB, getArticlePrice, setArticlePrice } = require('../data/articleCatalog');
 const { getConfig, updateConfig, getConfigValue } = require('../data/configManager');
+const { ORDER_SUMMARY_CATEGORY_ID, COMPLETED_ORDER_CATEGORY_ID, getCategoryFamilyIds } = require('../data/orderCategories');
 
 // Map globale stockant les ressources bloquées par serveur
 const blockedResources = new Map();
@@ -43,7 +44,7 @@ async function saveDisabledCategories() {
 const AVAILABLE_RESOURCES = ['composants', 'souffre', 'rare_metal'];
 const ALL_SALE_CATEGORIES = ['tank', 'ship', 'plane', 'wagon', 'structure']; // Liste complète des catégories de vente 
 const PAID_TICKETS_FILE = path.join(__dirname, '..', 'data', 'paid_tickets.json');
-const WAR_ECO_SUMMARY_CATEGORY_ID = process.env.WAR_ECO_SUMMARY_CATEGORY_ID || '1479503110270619679';
+const WAR_ECO_SUMMARY_CATEGORY_ID = process.env.WAR_ECO_SUMMARY_CATEGORY_ID || ORDER_SUMMARY_CATEGORY_ID;
 
 const formatNumber = (n) => (Number(n) || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 const parseNumber = (v) => {
@@ -156,14 +157,19 @@ async function readSummaryCategoryTickets(guild) {
     return [];
   }
 
+  const categoryIds = new Set((await Promise.all([
+    getCategoryFamilyIds(guild, WAR_ECO_SUMMARY_CATEGORY_ID),
+    getCategoryFamilyIds(guild, COMPLETED_ORDER_CATEGORY_ID)
+  ])).flat());
   const channels = guild.channels.cache.filter(
-    ch => ch && ch.parentId === WAR_ECO_SUMMARY_CATEGORY_ID && typeof ch.messages?.fetch === 'function'
+    ch => ch && categoryIds.has(ch.parentId)
+      && typeof ch.messages?.fetch === 'function'
   );
 
   const tickets = [];
   for (const channel of channels.values()) {
     try {
-      const messages = await channel.messages.fetch({ limit: 20 });
+      const messages = await channel.messages.fetch({ limit: 100 });
       const summaryMessage = messages.find(
         msg => msg.author?.id === guild.client.user.id
           && typeof msg.content === 'string'
@@ -714,7 +720,7 @@ module.exports = (client) => {
             `✅ Nombre max validateurs: **${config.limits.max_payment_validators}**\n` +
             `🅿️ Nombre de slots parking: **${config.parking.max_slots}**\n` +
             `🔒 Paiement spécial autorisé: **${config.payment.allow_special_payment ? 'OUI' : 'NON'}**\n` +
-            `🔄 Prévention doublons paiement: **${config.payment.prevent_duplicate_validation ? 'OUI' : 'NON'}**`
+            `🔄 Prévention doublons paiement: **TOUJOURS ACTIVE**`
         });
       }
 
@@ -797,7 +803,7 @@ module.exports = (client) => {
         });
       }
 
-      // Lire uniquement depuis la catégorie Discord (évite les doublons)
+      // Lire les résumés en attente et terminés sans compter deux fois le même salon.
       const guildPaid = await readSummaryCategoryTickets(interaction.guild);
 
       if (guildPaid.length === 0) {

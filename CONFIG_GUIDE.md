@@ -90,23 +90,9 @@
 ---
 
 ### 🔄 Prévention des doublons paiement
-**Paramètre**: `payment.prevent_duplicate_validation`  
-**Défaut**: true  
-**Valeurs**: true (activé) / false (désactivé)  
-**Accès**: Modification manuelle dans `wareco_config.json`
+La prévention des doublons est toujours active, quelle que soit la valeur historique de `payment.prevent_duplicate_validation`. Un ticket ne peut être validé qu'une fois, même après redémarrage.
 
-**Description**: Empêche la validation multiple d'un même paiement.
-
-**Configuration manuelle**:
-```json
-"payment": {
-  "prevent_duplicate_validation": true  // ← Modifier ici
-}
-```
-
-**Comportement:**
-- **Activé**: Validation bloquée si une autre est en cours (⏳ message)
-- **Désactivé**: Plusieurs validations possibles (⚠️ risque de doublons)
+Les marqueurs sont conservés dans `src/data/payment_claims/` ; ce dossier doit être persistant et partagé si plusieurs instances du bot sont utilisées. Si une validation échoue après son démarrage, un administrateur doit vérifier la transaction dans l'API avant toute intervention : une tentative automatique pourrait créer un doublon.
 
 ---
 

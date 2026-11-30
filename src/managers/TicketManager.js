@@ -45,9 +45,13 @@ class TicketManager {
     const findImage = async (filename) => {
       for (const directory of [imageDirectory, path.join(imageDirectory, 'vehicles')]) {
         const imagePath = path.join(directory, filename);
+        console.log(`[catalogue] Recherche de ${filename} : ${imagePath}`);
         try {
           const info = await fs.stat(imagePath);
-          if (info.isFile()) return imagePath;
+          if (info.isFile()) {
+            console.log(`[catalogue] Image trouvée : ${imagePath}`);
+            return imagePath;
+          }
           console.error(`[catalogue] Image non valide : ${imagePath}`);
         } catch (error) {
           if (error.code !== 'ENOENT') console.error(`[catalogue] Impossible de lire ${imagePath}:`, error);

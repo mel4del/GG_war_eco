@@ -1,71 +1,70 @@
-const { PermissionFlagsBits } = require('discord.js');
+const { isTicketChannel } = require('./ticketAccessManager');
+const roleCreations = new Map();
 
 /**
  * Crée un rôle temporaire pour les co-acheteurs d'un ticket
  * @param {Guild} guild - Le serveur
- * @param {number} ticketNumber - Le numéro du ticket
+ * @param {string} channelId - L'identifiant du salon du ticket
  * @returns {Promise<Role|null>} - Le rôle créé ou null en cas d'erreur
  */
-async function createTemporaryRole(guild, ticketNumber) {
-  if (!guild || !ticketNumber) return null;
+async function createTemporaryRole(guild, channelId) {
+  if (!guild || !channelId) return null;
+  const key = `${guild.id}:${channelId}`;
+  if (roleCreations.has(key)) return roleCreations.get(key);
 
-  try {
-    const roleName = `co-buyer-ticket-${ticketNumber}`;
-    
-    // Vérifier si le rôle existe déjà
-    const existingRole = guild.roles.cache.find(r => r.name === roleName);
-    if (existingRole) {
-      console.log(`[temp-role] ℹ️ Rôle temporaire ${roleName} existe déjà`);
-      return existingRole;
+  const creation = (async () => {
+    try {
+      const roleName = `co-buyer-channel-${channelId}`;
+      const existingRole = guild.roles.cache.find(r => r.name === roleName);
+      if (existingRole) {
+        console.log(`[temp-role] ℹ️ Rôle temporaire ${roleName} existe déjà`);
+        return existingRole;
+      }
+
+      const role = await guild.roles.create({
+        name: roleName,
+        color: '#5865F2',
+        reason: `Rôle temporaire pour co-acheteurs du salon ${channelId}`
+      });
+
+      console.log(`[temp-role] ✅ Rôle temporaire créé: ${roleName} (ID: ${role.id})`);
+      return role;
+    } catch (err) {
+      console.error(`[temp-role] ❌ Erreur lors de la création du rôle temporaire:`, err);
+      return null;
     }
-
-    // Créer le rôle
-    const role = await guild.roles.create({
-      name: roleName,
-      color: '#5865F2', // Bleu Discord
-      reason: `Rôle temporaire pour co-acheteurs du ticket #${ticketNumber}`
-    });
-
-    console.log(`[temp-role] ✅ Rôle temporaire créé: ${roleName} (ID: ${role.id})`);
-    return role;
-  } catch (err) {
-    console.error(`[temp-role] ❌ Erreur lors de la création du rôle temporaire:`, err);
-    return null;
+  })();
+  roleCreations.set(key, creation);
+  try {
+    return await creation;
+  } finally {
+    roleCreations.delete(key);
   }
 }
 
 /**
  * Ajoute un utilisateur au rôle temporaire du ticket
- * @param {Guild} guild - Le serveur
+ * @param {Channel} channel - Le canal du ticket
  * @param {string} userId - L'ID de l'utilisateur
- * @param {number} ticketNumber - Le numéro du ticket
  * @returns {Promise<boolean>} - true si succès
  */
-async function addUserToTemporaryRole(guild, userId, ticketNumber) {
-  if (!guild || !userId || !ticketNumber) return false;
+async function addUserToTemporaryRole(channel, userId) {
+  if (!channel?.guild || !channel.id || !userId) return false;
 
   try {
-    const roleName = `co-buyer-ticket-${ticketNumber}`;
-    let role = guild.roles.cache.find(r => r.name === roleName);
-
-    // Créer le rôle s'il n'existe pas
-    if (!role) {
-      role = await createTemporaryRole(guild, ticketNumber);
-      if (!role) return false;
-    }
-
-    // Ajouter l'utilisateur au rôle
-    const member = await guild.members.fetch(userId).catch(() => null);
+    const member = await channel.guild.members.fetch(userId);
     if (!member) {
       console.warn(`[temp-role] ⚠️ Utilisateur ${userId} introuvable`);
       return false;
     }
+    const role = await createTemporaryRole(channel.guild, channel.id);
+    if (!role || !await grantRoleAccessToChannel(channel, role)) return false;
 
     if (!member.roles.cache.has(role.id)) {
       await member.roles.add(role);
-      console.log(`[temp-role] ✅ Utilisateur ${userId} ajouté au rôle ${roleName}`);
+      console.log(`[temp-role] ✅ Utilisateur ${userId} ajouté au rôle ${role.name}`);
     } else {
-      console.log(`[temp-role] ℹ️ Utilisateur ${userId} a déjà le rôle ${roleName}`);
+      console.log(`[temp-role] ℹ️ Utilisateur ${userId} a déjà le rôle ${role.name}`);
     }
 
     return true;
@@ -86,14 +85,7 @@ async function grantRoleAccessToChannel(channel, role) {
 
   try {
     // Vérifier si le rôle a déjà des permissions sur le canal
-    const existing = channel.permissionOverwrites.cache.get(role.id);
-    if (existing) {
-      console.log(`[temp-role] ℹ️ Rôle ${role.name} a déjà accès au canal`);
-      return true;
-    }
-
-    // Accorder l'accès au rôle
-    await channel.permissionOverwrites.create(role, {
+    await channel.permissionOverwrites.edit(role, {
       ViewChannel: true,
       SendMessages: true,
       ReadMessageHistory: true
@@ -110,14 +102,14 @@ async function grantRoleAccessToChannel(channel, role) {
 /**
  * Supprime le rôle temporaire (nettoyage)
  * @param {Guild} guild - Le serveur
- * @param {number} ticketNumber - Le numéro du ticket
+ * @param {string} channelId - L'identifiant du salon du ticket
  * @returns {Promise<boolean>} - true si succès
  */
-async function deleteTemporaryRole(guild, ticketNumber) {
-  if (!guild || !ticketNumber) return false;
+async function deleteTemporaryRole(guild, channelId) {
+  if (!guild || !channelId) return false;
 
   try {
-    const roleName = `co-buyer-ticket-${ticketNumber}`;
+    const roleName = `co-buyer-channel-${channelId}`;
     const role = guild.roles.cache.find(r => r.name === roleName);
 
     if (!role) {
@@ -125,7 +117,7 @@ async function deleteTemporaryRole(guild, ticketNumber) {
       return true;
     }
 
-    await role.delete(`Nettoyage du ticket #${ticketNumber}`);
+    await role.delete(`Nettoyage du salon ${channelId}`);
     console.log(`[temp-role] ✅ Rôle temporaire ${roleName} supprimé`);
     return true;
   } catch (err) {
@@ -137,13 +129,48 @@ async function deleteTemporaryRole(guild, ticketNumber) {
 /**
  * Vérifie si un rôle temporaire existe
  * @param {Guild} guild - Le serveur
- * @param {number} ticketNumber - Le numéro du ticket
+ * @param {string} channelId - L'identifiant du salon du ticket
  * @returns {Role|null} - Le rôle s'il existe
  */
-function getTemporaryRole(guild, ticketNumber) {
-  if (!guild || !ticketNumber) return null;
-  const roleName = `co-buyer-ticket-${ticketNumber}`;
+function getTemporaryRole(guild, channelId) {
+  if (!guild || !channelId) return null;
+  const roleName = `co-buyer-channel-${channelId}`;
   return guild.roles.cache.find(r => r.name === roleName) || null;
+}
+
+async function removeLegacyTicketAccess(guild) {
+  try {
+    const [roles, channels] = await Promise.all([guild.roles.fetch(), guild.channels.fetch()]);
+    let failed = false;
+    for (const channel of channels.values()) {
+      if (!isTicketChannel(channel) || !channel.permissionOverwrites) continue;
+      const legacyRoles = [...channel.permissionOverwrites.cache.keys()]
+        .map(id => roles.get(id))
+        .filter(role => role && /^co-buyer-ticket-\d+$/.test(role.name));
+      if (!legacyRoles.length) continue;
+      let removed = false;
+      for (const role of legacyRoles) {
+        try {
+          await channel.permissionOverwrites.delete(role.id, 'Isolation des co-acheteurs par ticket');
+          removed = true;
+        } catch (error) {
+          failed = true;
+          console.error(`[temp-role] Impossible de retirer l'ancien accès ${role.name} du salon ${channel.id}:`, error);
+        }
+      }
+      if (removed) {
+        try {
+          await channel.send("🔒 Les anciens accès co-acheteurs partagés retirés de ce ticket doivent être réattribués. Mentionnez à nouveau les co-acheteurs pour leur donner accès.");
+        } catch (error) {
+          console.error(`[temp-role] Impossible de notifier le salon ${channel.id}:`, error);
+        }
+      }
+    }
+    return !failed;
+  } catch (error) {
+    console.error(`[temp-role] Impossible de vérifier les anciens accès du serveur ${guild.id}:`, error);
+    return false;
+  }
 }
 
 module.exports = {
@@ -151,5 +178,6 @@ module.exports = {
   addUserToTemporaryRole,
   grantRoleAccessToChannel,
   deleteTemporaryRole,
-  getTemporaryRole
+  getTemporaryRole,
+  removeLegacyTicketAccess
 };

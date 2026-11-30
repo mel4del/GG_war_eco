@@ -8,8 +8,10 @@ const parkingBoard = require("../ui/parkingBoard");
 const { getBlockedResources } = require("./commands");
 const { ARTICLES_DB, getArticlePriceBreakdown } = require("../data/articleCatalog");
 const { getConfigValue } = require("../data/configManager");
-const { isPaymentLocked, lockPayment, unlockPayment } = require("../data/paymentLockManager");
-const { createTemporaryRole, grantRoleAccessToChannel, getTemporaryRole } = require("../data/temporaryRoleManager");
+const { lockPayment, unlockPayment } = require("../data/paymentLockManager");
+const { claimPayment, completePayment } = require("../data/paymentClaimManager");
+const { createTemporaryRole, grantRoleAccessToChannel, getTemporaryRole, deleteTemporaryRole } = require("../data/temporaryRoleManager");
+const { ORDER_SUMMARY_CATEGORY_ID, COMPLETED_ORDER_CATEGORY_ID, isInCategoryFamily, moveToCategory } = require("../data/orderCategories");
 
 // instance unique pour conserver les paniers entre interactions
 const cartManager = new CartManager();
@@ -21,6 +23,8 @@ let ticketManager = null;
 const paymentSessions = new Map();
 // locks to avoid concurrent sends of the same payment form per channel
 const paymentFormLocks = new Set();
+const specialPaymentLocks = new Set();
+const completedOrderLocks = new Set();
 
 // helper: check whether the channel already has a bot message with the 'open_payment_modal' button
 async function hasOpenPaymentButton(channel) {
@@ -538,15 +542,43 @@ async function _sendPaymentDetailsMessage(interaction, session) {
     }
 }
 
+const buildSummaryChannelName = (payerUsername, regiment) => {
+  const timestamp = Date.now().toString().slice(-6);
+  const usernameWithoutRegiment = (payerUsername || 'client')
+    .replace(/\[.*?\]/g, '')
+    .trim() || 'client';
+  return `résumé-${regiment !== 'Inconnu' ? `${regiment}-` : ''}${usernameWithoutRegiment}-${timestamp}`
+    .toLowerCase()
+    .replace(/\s+/g, '-')
+    .slice(0, 100);
+};
+
+const stripHtml = (text) => text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+
+// L'API PHP peut afficher des avertissements HTML avant son JSON : on les journalise sans bloquer.
+function parseApiResponse(text) {
+  try {
+    return { result: JSON.parse(text), phpOutput: '' };
+  } catch (error) {
+    for (const match of text.matchAll(/\{\s*"/g)) {
+      try {
+        return { result: JSON.parse(text.slice(match.index)), phpOutput: stripHtml(text.slice(0, match.index)) };
+      } catch (_) {
+        // continuer avec l'accolade suivante
+      }
+    }
+    throw new Error(`Réponse API invalide : ${stripHtml(text).slice(0, 500) || '(vide)'}`, { cause: error });
+  }
+}
+
 // Helper: Enregistre la transaction en base de données via l'API
-async function saveTransactionToDatabase(itemsToLog, clientId, username, regiment) {
+async function saveTransactionToDatabase(itemsToLog, clientId, username, regiment, receiptName) {
   try {
     const apiUrl = process.env.API_URL;
     for (const [tank, qty] of Object.entries(itemsToLog)) {
       const type = ARTICLES_DB[tank]?.cat;
       if (!type) {
-        console.error(`[database] ❌ Catégorie introuvable pour ${tank}`);
-        continue;
+        throw new Error(`Catégorie introuvable pour ${tank}`);
       }
       let duree = TANK_DURATIONS[tank] || 0;
       // Envoi à l'API PHP - On utilise un fetch standard
@@ -562,7 +594,8 @@ async function saveTransactionToDatabase(itemsToLog, clientId, username, regimen
           quantity: qty,
           client_id: clientId,
           username: username,
-          regiment: regiment
+          regiment: regiment,
+          receipt_name: receiptName
         })
       });
 
@@ -570,25 +603,24 @@ async function saveTransactionToDatabase(itemsToLog, clientId, username, regimen
       const text = await response.text();
 
       if (!response.ok) {
-        console.error(`[database] ❌ Erreur Serveur (${response.status}) pour ${tank}`);
-        continue;
+        throw new Error(`Erreur serveur (${response.status}) pour ${tank} : ${stripHtml(text).slice(0, 500)}`);
       }
 
+      let parsed;
       try {
-        const result = JSON.parse(text);
-        if (result.success) {
-          console.log(`[database] ✅ Ajout confirmé pour ${tank} : ${result.message}`);
-        } else {
-          console.error(`[database] ❌ Erreur logique API pour ${tank} :`, result.error || result.message);
-        }
-      } catch (e) {
-        // Si on arrive ici, c'est que le PHP a renvoyé une erreur texte au lieu du JSON
-        console.error(`[database] ❌ Erreur format réponse pour ${tank}. Reçu :`, text);
+        parsed = parseApiResponse(text);
+      } catch (error) {
+        throw new Error(`${error.message} (article ${tank})`, { cause: error });
       }
+      const { result, phpOutput } = parsed;
+      if (phpOutput) console.warn(`[database] ⚠️ L'API PHP a émis un avertissement pour ${tank} : ${phpOutput}`);
+      if (!result.success) throw new Error(`Erreur API pour ${tank} : ${result.error || result.message || 'réponse sans succès'}`);
+      console.log(`[database] ✅ Ajout confirmé pour ${tank} : ${result.message}`);
     }
     console.log(`[database] Transaction terminée`);
   } catch (err) {
-    console.error('[database] Erreur fatale lors de la connexion API', err);
+    console.error('[database] Erreur lors de l’enregistrement de la transaction', err);
+    throw err;
   }
 }
 
@@ -1028,10 +1060,10 @@ module.exports = async (interaction, client) => {
       const sellerRole = interaction.guild.roles.cache.find(r => (r.name || '').toLowerCase() === 'vendeur');
       if (sellerRole) overwrites.push({ id: sellerRole.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] });
     }
-
-    // 🔗 Les co-acheteurs sont maintenant gérés via un rôle temporaire
-    // (créé lors de la mention et accordé au ticket peu importe la catégorie)
-
+    const existingCoBuyerRole = getTemporaryRole(interaction.guild, interaction.channel.id);
+    if (existingCoBuyerRole) {
+      overwrites.push({ id: existingCoBuyerRole.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory] });
+    }
 
     channelUpdates.permissionOverwrites = overwrites;
 
@@ -1073,9 +1105,8 @@ module.exports = async (interaction, client) => {
       
       // Créer et accorder le rôle temporaire (cela résout le problème des permissions qui s'étreignent)
       await new Promise(resolve => setTimeout(resolve, 200));
-      const tempRole = await createTemporaryRole(interaction.guild, ticketNumber);
-      if (tempRole) {
-        await grantRoleAccessToChannel(interaction.channel, tempRole);
+      const tempRole = await createTemporaryRole(interaction.guild, interaction.channel.id);
+      if (tempRole && await grantRoleAccessToChannel(interaction.channel, tempRole)) {
         console.log(`[temp-role] ✅ Rôle temporaire ${tempRole.name} accordé au ticket`);
       }
     } catch (err) {
@@ -1324,15 +1355,6 @@ module.exports = async (interaction, client) => {
 
   // Payer — action réservée au rôle vendeur (SELLER_ROLE_ID env var or role named 'vendeur')
   if (interaction.isButton() && interaction.customId === 'confirm_payment') {
-    // Vérifier si un paiement est déjà en cours pour ce ticket
-    if (isPaymentLocked(interaction.channel.id)) {
-      await safeRespond({
-        content: "⏳ Un paiement est déjà en cours pour ce ticket. Veuillez attendre quelques secondes.",
-        flags: MessageFlags.Ephemeral
-      });
-      return;
-    }
-
     // Verrouiller le paiement pour éviter les validations multiples
     if (!lockPayment(interaction.channel.id)) {
       await safeRespond({
@@ -1342,30 +1364,25 @@ module.exports = async (interaction, client) => {
       return;
     }
 
-    const member = interaction.member;
-    const sellerRoleId = process.env.SELLER_ROLE_ID;
-    const isSeller = sellerRoleId
-      ? (member && member.roles && member.roles.cache.has(sellerRoleId))
-      : (member && member.roles && member.roles.cache.some(r => (r.name || '').toLowerCase() === 'vendeur'));
-
-    if (!isSeller) {
-      unlockPayment(interaction.channel.id);
-      await safeRespond({ content: "❌ Seul le rôle vendeur peut valider le paiement.", flags: MessageFlags.Ephemeral });
-      return;
-    }
-
-    console.log("[debug] Bouton Payer cliqué par", interaction.user.tag);
-
-    // seller confirmed payment — remove buttons and announce
-    try { 
-      await interaction.deferUpdate(); 
-    } catch (e) { 
-      console.warn("[payments] deferUpdate a échoué (timeout ?), on continue quand même...", e.message);
-    }
-
-    // try to read session (may not exist if long time passed)
-    const session = paymentSessions.get(interaction.channel.id);
+    let paymentRecorded = false;
     try {
+      if (!hasSellerRole(interaction.member)) {
+        await safeRespond({ content: "❌ Seul le rôle vendeur peut valider le paiement.", flags: MessageFlags.Ephemeral });
+        return;
+      }
+
+      console.log("[debug] Bouton Payer cliqué par", interaction.user.tag);
+      try {
+        await interaction.deferUpdate();
+      } catch (e) {
+        console.warn("[payments] deferUpdate a échoué (timeout ?), on continue quand même...", e.message);
+      }
+
+      const session = paymentSessions.get(interaction.channel.id);
+      if (!session?.receipt?.messageId || session.receipt.messageId !== interaction.message?.id || !Object.keys(session.quantities || {}).length) {
+        await safeRespond({ content: "❌ Cette demande de paiement n'est plus active. Vérifiez le ticket avant de recommencer.", flags: MessageFlags.Ephemeral });
+        return;
+      }
       const topic = interaction.channel.topic || '';
       // robust owner extraction (regex) and session fallback
       let ownerId = session?.ownerId || null;
@@ -1410,7 +1427,6 @@ module.exports = async (interaction, client) => {
 
       // Validation : vérifier que le client a un régiment (crochets avec caractères)
       if (regiment === 'Inconnu') {
-        unlockPayment(interaction.channel.id);
         await safeRespond({ 
           content: "❌ **Erreur** : Le client doit avoir un nom/pseudo contenant son régiment entre crochets (exemple : `[NomRegiment]`). Impossible de valider le paiement.", 
           flags: MessageFlags.Ephemeral 
@@ -1418,10 +1434,21 @@ module.exports = async (interaction, client) => {
         return;
       }
 
+      const claimed = await claimPayment(interaction.guild.id, interaction.channel.id);
+      if (!claimed) {
+        await safeRespond({
+          content: "❌ Ce paiement a déjà été validé ou son traitement doit être vérifié par un administrateur.",
+          flags: MessageFlags.Ephemeral
+        });
+        return;
+      }
+      paymentRecorded = true;
+
       // --- INSERTION BASE DE DONNÉES (API) ---
       // Appel de la méthode extraite pour sauvegarder la transaction
       console.log("[debug] Appel de saveTransactionToDatabase...");
-      await saveTransactionToDatabase(itemsToLog, ownerId, payerUsername, regiment);
+      const summaryChannelName = buildSummaryChannelName(payerUsername, regiment);
+      await saveTransactionToDatabase(itemsToLog, ownerId, payerUsername, regiment, summaryChannelName);
 
       const ticketNum = session?.ticketNumber || (topic.includes('ticket:') ? (topic.match(/ticket:(\d+)/) || [])[1] : null);
       const ticketPart = ticketNum ? ` (Ticket n°${ticketNum})` : '';
@@ -1475,8 +1502,6 @@ module.exports = async (interaction, client) => {
 
       // --- CRÉER UN TICKET DE RÉSUMÉ DANS LA CATÉGORIE SPÉCIFIÉE ---
       try {
-        const summaryCategory = '1479503110270619679';
-        
         // Préparer le résumé de l'achat
         let achatsResume = '';
         if (itemsToLog && Object.keys(itemsToLog).length > 0) {
@@ -1495,54 +1520,7 @@ module.exports = async (interaction, client) => {
           ? `${formatNumber(parsedSummaryProvided)} GG`
           : (session?.total ? `${formatNumber(session.total)} GG` : 'Non renseigné');
 
-        // Créer le nom du canal (court et simple)
-        const timestamp = Date.now().toString().slice(-6);
-        const usernameWithoutRegiment = (payerUsername || 'client')
-          .replace(/\[.*?\]/g, '')
-          .trim() || 'client';
-        const summaryChannelName = `résumé-${regiment !== 'Inconnu' ? `${regiment}-` : ''}${usernameWithoutRegiment}-${timestamp}`.slice(0, 100);
-        const summaryOwnerId = interaction.channel.topic?.match(/owner:\s*(\d+)/)?.[1] || ownerId;
-
-        // Permissions: le créateur, le bot et le rôle vendeur peuvent gérer le résumé
-        const summaryPermOverwrites = [
-          { id: interaction.guild.roles.everyone, deny: [PermissionFlagsBits.ViewChannel] },
-          ...(summaryOwnerId ? [{
-            id: summaryOwnerId,
-            allow: [
-              PermissionFlagsBits.ViewChannel,
-              PermissionFlagsBits.SendMessages,
-              PermissionFlagsBits.ManageChannels
-            ]
-          }] : []),
-          { id: client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] }
-        ];
-
-        const sellerRoleId = process.env.SELLER_ROLE_ID;
-        if (sellerRoleId) {
-          summaryPermOverwrites.push({ 
-            id: sellerRoleId, 
-            allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] 
-          });
-        } else {
-          const sellerRole = interaction.guild.roles.cache.find(r => (r.name || '').toLowerCase() === 'vendeur');
-          if (sellerRole) {
-            summaryPermOverwrites.push({ 
-              id: sellerRole.id, 
-              allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] 
-            });
-          }
-        }
-
-        // Créer le canal de résumé
-        const summaryChannel = await interaction.guild.channels.create({
-          name: summaryChannelName,
-          type: ChannelType.GuildText,
-          parent: summaryCategory,
-          topic: `owner:${summaryOwnerId} Résumé transaction - Client: ${payerUsername} - Ticket: ${ticketNum || 'N/A'}`,
-          permissionOverwrites: summaryPermOverwrites
-        });
-
-        // Envoyer le message récapitulatif
+        // Envoyer le message récapitulatif dans le ticket, qui devient le récépissé
         const summaryMessage = `📋 **Résumé de transaction**\n\n` +
           `👤 **Client:** ${payerUsername} [${regiment}]\n` +
           `🎫 **Ticket:** ${ticketNum || 'N/A'}${orderLabels.length ? `\n🏷️ **Commande:** ${orderLabels.join(', ')}` : ''}\n\n` +
@@ -1555,14 +1533,17 @@ module.exports = async (interaction, client) => {
           .setCustomId('close_ticket')
           .setLabel('🗑️ Supprimer le ticket')
           .setStyle(ButtonStyle.Danger);
-        await summaryChannel.send({
-          content: summaryMessage,
-          components: [new ActionRowBuilder().addComponents(closeSummaryBtn)]
+        const completeOrderBtn = new ButtonBuilder()
+          .setCustomId('complete_order')
+          .setLabel('📦 Commande produite et réceptionnée')
+          .setStyle(ButtonStyle.Success);
+        await interaction.channel.send({
+          content: `${summaryMessage}\n\nLe vendeur peut terminer la commande une fois les articles produits et réceptionnés par le client.`,
+          components: [new ActionRowBuilder().addComponents(completeOrderBtn, closeSummaryBtn)],
+          allowedMentions: { parse: [] }
         });
-        
-        console.log(`[payments] ✅ Ticket de résumé créé : ${summaryChannel.name}`);
       } catch (err) {
-        console.error('[payments] ❌ Erreur lors de la création du ticket de résumé:', err);
+        console.error('[payments] ❌ Erreur lors de l\'envoi du résumé de transaction:', err);
         // On continue malgré l'erreur pour ne pas bloquer le paiement
       }
 
@@ -1579,17 +1560,88 @@ module.exports = async (interaction, client) => {
         components: [closeTicketRow],
       });
 
+      // Le ticket devient le récépissé : il est renommé et déplacé dans la catégorie des résumés
+      try {
+        await moveToCategory(interaction.guild, ORDER_SUMMARY_CATEGORY_ID, (parentId) => interaction.channel.edit({
+          name: summaryChannelName,
+          parent: parentId,
+          lockPermissions: false,
+          reason: `Paiement validé par ${interaction.user.id}`
+        }));
+      } catch (err) {
+        console.error('[payments] ❌ Impossible de déplacer le ticket dans la catégorie des résumés:', err);
+        await interaction.channel.send({
+          content: "⚠️ Paiement validé, mais le ticket n'a pas pu être déplacé dans la catégorie des résumés. Vérifiez que le bot peut gérer les salons, puis déplacez-le manuellement."
+        }).catch(() => {});
+      }
+
+      await completePayment(interaction.guild.id, interaction.channel.id);
+
       // clear session if present
       if (session) paymentSessions.delete(interaction.channel.id);
-      
-      // Déverrouiller le paiement - finalisé avec succès
-      unlockPayment(interaction.channel.id);
     } catch (err) {
       console.error('[payments] error confirming payment', err);
+      return await safeRespond({
+        content: paymentRecorded
+          ? "❌ Erreur lors de la validation du paiement. Un administrateur doit vérifier la transaction avant toute nouvelle tentative."
+          : `❌ Erreur avant l'enregistrement du paiement (${err.message}). Aucune transaction n'a été créée : vous pouvez réessayer.`,
+        flags: MessageFlags.Ephemeral
+      });
+    } finally {
       unlockPayment(interaction.channel.id);
-      return await safeRespond({ content: "❌ Erreur lors de la validation du paiement.", flags: MessageFlags.Ephemeral });
     }
 
+    return;
+  }
+
+  if (interaction.isButton() && interaction.customId === 'complete_order') {
+    if (!hasSellerRole(interaction.member)) {
+      return await safeRespond({ content: "❌ Seul un vendeur peut terminer la commande.", flags: MessageFlags.Ephemeral });
+    }
+    const channel = interaction.channel;
+    if (completedOrderLocks.has(channel.id)) {
+      return await safeRespond({ content: "⏳ Le déplacement de cette commande est déjà en cours.", flags: MessageFlags.Ephemeral });
+    }
+    completedOrderLocks.add(channel.id);
+    try {
+      if (await isInCategoryFamily(interaction.guild, channel, COMPLETED_ORDER_CATEGORY_ID)) {
+        return await safeRespond({ content: "ℹ️ Cette commande se trouve déjà dans la catégorie des commandes terminées.", flags: MessageFlags.Ephemeral });
+      }
+      if (!await isInCategoryFamily(interaction.guild, channel, ORDER_SUMMARY_CATEGORY_ID)) {
+        return await safeRespond({ content: "❌ Ce bouton ne peut être utilisé que dans un ticket de résumé en attente.", flags: MessageFlags.Ephemeral });
+      }
+
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      await moveToCategory(interaction.guild, COMPLETED_ORDER_CATEGORY_ID, (parentId) => channel.setParent(parentId, {
+        lockPermissions: false,
+        reason: `Commande produite et réceptionnée, confirmée par ${interaction.user.id}`
+      }));
+      try {
+        const closeSummaryBtn = new ButtonBuilder()
+          .setCustomId('close_ticket')
+          .setLabel('🗑️ Supprimer le ticket')
+          .setStyle(ButtonStyle.Danger);
+        await interaction.message.edit({
+          content: `${interaction.message.content}\n\n✅ Commande produite et réceptionnée, confirmée par <@${interaction.user.id}>.`,
+          components: [new ActionRowBuilder().addComponents(closeSummaryBtn)],
+          allowedMentions: { parse: [] }
+        });
+      } catch (error) {
+        console.error('[orders] Commande déplacée, mais impossible de mettre à jour le résumé :', error);
+        await interaction.editReply({ content: "⚠️ Commande déplacée, mais le message de résumé n'a pas pu être mis à jour." });
+        return;
+      }
+      await interaction.editReply({ content: "✅ Commande déplacée dans la catégorie des commandes terminées." });
+    } catch (error) {
+      console.error('[orders] Impossible de déplacer la commande terminée :', error);
+      if (interaction.deferred || interaction.replied) {
+        await interaction.editReply({ content: "❌ Impossible de déplacer la commande. Vérifiez la catégorie et les permissions du bot." });
+      } else {
+        await safeRespond({ content: "❌ Impossible de déplacer la commande. Vérifiez la catégorie et les permissions du bot.", flags: MessageFlags.Ephemeral });
+      }
+    } finally {
+      completedOrderLocks.delete(channel.id);
+    }
     return;
   }
 
@@ -1621,12 +1673,7 @@ module.exports = async (interaction, client) => {
 
     // 🔗 Nettoyer le rôle temporaire du ticket avant de le supprimer
     try {
-      const ticketMatch = interaction.channel.topic?.match(/ticket:(\d+)/);
-      if (ticketMatch) {
-        const ticketNumber = Number(ticketMatch[1]);
-        const { deleteTemporaryRole } = require("../data/temporaryRoleManager");
-        await deleteTemporaryRole(interaction.guild, ticketNumber);
-      }
+      await deleteTemporaryRole(interaction.guild, interaction.channel.id);
     } catch (err) {
       console.warn('[temp-role] ⚠️ Erreur lors du nettoyage du rôle temporaire:', err.message);
     }
@@ -2397,6 +2444,9 @@ module.exports = async (interaction, client) => {
     if (session.ownerId && session.ownerId !== interaction.user.id) {
       return await safeRespond({ content: "❌ Seul le propriétaire du ticket peut proposer un paiement spécial.", flags: MessageFlags.Ephemeral });
     }
+    if (session.specialProposal?.status === 'pending') {
+      return await safeRespond({ content: "❌ Un paiement spécial est déjà en attente de validation.", flags: MessageFlags.Ephemeral });
+    }
 
     const price = interaction.fields.getTextInputValue('special_price').trim();
     if (!price) {
@@ -2415,34 +2465,103 @@ module.exports = async (interaction, client) => {
     }
     const safePrice = escapeDiscordText(price);
 
-    const identity = await getOwnerIdentity(interaction.guild, interaction.user.id);
-    session.specialPrice = price;
-    session.paymentType = 'special';
-    paymentSessions.set(interaction.channel.id, session);
+    if (specialPaymentLocks.has(interaction.channel.id)) {
+      return await safeRespond({ content: "❌ Un paiement spécial est déjà en cours de traitement.", flags: MessageFlags.Ephemeral });
+    }
+    specialPaymentLocks.add(interaction.channel.id);
+    try {
+      const identity = await getOwnerIdentity(interaction.guild, interaction.user.id);
+      const cancelSpecialPaymentBtn = new ButtonBuilder()
+        .setCustomId('cancel_special_payment')
+        .setLabel('↩️ Annuler')
+        .setStyle(ButtonStyle.Secondary);
+      const reviewSpecialPaymentBtn = new ButtonBuilder()
+        .setCustomId('review_special_payment')
+        .setLabel('🔒 Validation vendeur')
+        .setStyle(ButtonStyle.Primary);
+      const proposalMessage = await interaction.channel.send({
+        content: `💳 **Paiement spécial proposé**\n**Acheteur :** ${identity.payerUsername} (${identity.regiment})\n**Prix proposé :** ${safePrice}\n\n⏳ **En attente de validation par un vendeur.**`,
+        allowedMentions: { parse: [] },
+        components: [
+          new ActionRowBuilder().addComponents(reviewSpecialPaymentBtn, cancelSpecialPaymentBtn)
+        ]
+      });
+      session.specialPrice = price;
+      session.paymentType = 'special';
+      session.specialProposal = { messageId: proposalMessage.id, status: 'pending' };
+      paymentSessions.set(interaction.channel.id, session);
+      await safeRespond({
+        content: `✅ Prix spécial enregistré : **${safePrice}**. En attente de validation par un vendeur.`,
+        flags: MessageFlags.Ephemeral
+      });
+    } finally {
+      specialPaymentLocks.delete(interaction.channel.id);
+    }
+    return;
+  }
 
-    await safeRespond({
-      content: `✅ Prix spécial enregistré : **${safePrice}**.`,
+  if (interaction.isButton() && interaction.customId === 'review_special_payment') {
+    if (!hasSellerRole(interaction.member)) {
+      return await safeRespond({ content: "❌ Seul un vendeur peut examiner un paiement spécial.", flags: MessageFlags.Ephemeral });
+    }
+    const session = paymentSessions.get(interaction.channel?.id);
+    if (session?.specialProposal?.status !== 'pending' || session.specialProposal.messageId !== interaction.message.id || !session.specialPrice) {
+      return await safeRespond({ content: "❌ Aucun paiement spécial n'est en attente dans ce ticket.", flags: MessageFlags.Ephemeral });
+    }
+    const messageId = session.specialProposal.messageId;
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(`accept_special_payment_${messageId}`).setLabel('✅ Accepter').setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId(`refuse_special_payment_${messageId}`).setLabel('❌ Refuser').setStyle(ButtonStyle.Danger)
+    );
+    return await safeRespond({
+      content: `💳 **Paiement spécial à valider**\n**Prix proposé :** ${escapeDiscordText(session.specialPrice)}`,
+      components: [row],
       flags: MessageFlags.Ephemeral
     });
-    const acceptSpecialPaymentBtn = new ButtonBuilder()
-      .setCustomId('accept_special_payment')
-      .setLabel('✅ Accepter')
-      .setStyle(ButtonStyle.Success);
-    const refuseSpecialPaymentBtn = new ButtonBuilder()
-      .setCustomId('refuse_special_payment')
-      .setLabel('❌ Refuser')
-      .setStyle(ButtonStyle.Danger);
-    const cancelSpecialPaymentBtn = new ButtonBuilder()
-      .setCustomId('cancel_special_payment')
-      .setLabel('↩️ Annuler')
-      .setStyle(ButtonStyle.Secondary);
-    await interaction.channel.send({
-      content: `💳 **Paiement spécial proposé**\n**Acheteur :** ${identity.payerUsername} (${identity.regiment})\n**Prix proposé :** ${safePrice}`,
-      allowedMentions: { parse: [] },
-      components: [
-        new ActionRowBuilder().addComponents(acceptSpecialPaymentBtn, refuseSpecialPaymentBtn, cancelSpecialPaymentBtn)
-      ]
-    });
+  }
+
+  if (interaction.isButton() && /^(accept|refuse)_special_payment_\d+$/.test(interaction.customId)) {
+    if (!hasSellerRole(interaction.member)) {
+      return await safeRespond({ content: "❌ Seul un vendeur peut accepter ou refuser un paiement spécial.", flags: MessageFlags.Ephemeral });
+    }
+    const channelId = interaction.channel.id;
+    if (specialPaymentLocks.has(channelId)) {
+      return await safeRespond({ content: "❌ Ce paiement spécial est déjà en cours de traitement.", flags: MessageFlags.Ephemeral });
+    }
+    const messageId = interaction.customId.split('_').at(-1);
+    const session = paymentSessions.get(channelId);
+    if (session?.specialProposal?.status !== 'pending' || session.specialProposal.messageId !== messageId || !session.specialPrice) {
+      return await safeRespond({ content: "❌ Ce paiement spécial n'est plus en attente.", flags: MessageFlags.Ephemeral });
+    }
+    specialPaymentLocks.add(channelId);
+    try {
+      await interaction.deferUpdate();
+      const proposalMessage = await interaction.channel.messages.fetch(messageId);
+      const accepted = interaction.customId.startsWith('accept_');
+      const decisionText = accepted
+        ? '✅ **Paiement spécial accepté par un vendeur.**'
+        : '❌ **Paiement spécial refusé par un vendeur.**';
+      if (accepted) {
+        const identity = await getOwnerIdentity(interaction.guild, session.ownerId);
+        const specialPrice = session.specialPrice.trim();
+        await sendSellerReceiptRequest(
+          interaction.channel,
+          identity,
+          specialPrice,
+          `• **Paiement spécial:** ${specialPrice}`,
+          specialPrice,
+          '✅ Paiement spécial accepté'
+        );
+      }
+      await proposalMessage.edit({
+        content: proposalMessage.content.replace('⏳ **En attente de validation par un vendeur.**', decisionText),
+        components: []
+      });
+      session.specialProposal.status = accepted ? 'accepted' : 'refused';
+      await interaction.editReply({ content: decisionText, components: [] });
+    } finally {
+      specialPaymentLocks.delete(channelId);
+    }
     return;
   }
 
@@ -2460,20 +2579,32 @@ module.exports = async (interaction, client) => {
       if (session.ownerId && session.ownerId !== interaction.user.id) {
         return await safeRespond({ content: "❌ Seul le propriétaire du ticket peut annuler son paiement spécial.", flags: MessageFlags.Ephemeral });
       }
+      if (specialPaymentLocks.has(interaction.channel.id)) {
+        return await safeRespond({ content: "❌ Ce paiement spécial est déjà en cours de traitement.", flags: MessageFlags.Ephemeral });
+      }
+      if (session.specialProposal && (session.specialProposal.status !== 'pending' || session.specialProposal.messageId !== interaction.message.id)) {
+        return await safeRespond({ content: "❌ Ce paiement spécial n'est plus en attente.", flags: MessageFlags.Ephemeral });
+      }
 
-      // Effacer le paiement spécial de la session
-      session.specialPrice = null;
-      session.paymentType = null;
-      paymentSessions.set(interaction.channel.id, session);
+      specialPaymentLocks.add(interaction.channel.id);
+      try {
+        await interaction.update({
+          content: interaction.message.content.includes('⏳ **En attente de validation par un vendeur.**')
+            ? interaction.message.content.replace('⏳ **En attente de validation par un vendeur.**', "⚠️ **Paiement spécial annulé par l'acheteur.**")
+            : `${interaction.message.content}\n\n⚠️ **Paiement spécial annulé par l'acheteur.**`,
+          components: []
+        });
+        session.specialPrice = null;
+        session.paymentType = null;
+        if (session.specialProposal) session.specialProposal.status = 'cancelled';
+        paymentSessions.set(interaction.channel.id, session);
 
-      await interaction.update({
-        content: `${interaction.message.content}\n\n⚠️ **Paiement spécial annulé par l'acheteur.**`,
-        components: []
-      });
-
-      await interaction.channel.send({
-        content: `<@${interaction.user.id}> a annulé son paiement spécial. Choisissez un autre type de paiement.`
-      });
+        await interaction.channel.send({
+          content: `<@${interaction.user.id}> a annulé son paiement spécial. Choisissez un autre type de paiement.`
+        });
+      } finally {
+        specialPaymentLocks.delete(interaction.channel.id);
+      }
       return;
     }
 
@@ -2486,6 +2617,9 @@ module.exports = async (interaction, client) => {
 
     if (!isSeller) {
       return await safeRespond({ content: "❌ Seul un vendeur peut accepter ou refuser un paiement spécial.", flags: MessageFlags.Ephemeral });
+    }
+    if (paymentSessions.get(interaction.channel.id)?.specialProposal) {
+      return await safeRespond({ content: "❌ Ce paiement spécial n'est plus en attente.", flags: MessageFlags.Ephemeral });
     }
 
     const accepted = interaction.customId === 'accept_special_payment';
