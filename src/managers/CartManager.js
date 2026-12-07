@@ -29,6 +29,24 @@ class CartManager {
       }
       console.log(`[Cart] Retrait de ${amount} ${article} du panier ${cartId}.`);
     }
+
+    async setItemQuantity(cartId, article, quantity) {
+      if (!Number.isSafeInteger(quantity) || quantity < 0) {
+        throw new RangeError('La quantité doit être un entier positif ou nul.');
+      }
+
+      if (!this.carts.has(cartId)) this.carts.set(cartId, []);
+      const cart = this.carts.get(cartId);
+      const existing = cart.find(item => item.article === article);
+
+      if (quantity === 0) {
+        if (existing) this.carts.set(cartId, cart.filter(item => item.article !== article));
+      } else if (existing) {
+        existing.quantity = quantity;
+      } else {
+        cart.push({ article, quantity });
+      }
+    }
   
     async getCart(cartId) {
       return this.carts.get(cartId) || [];

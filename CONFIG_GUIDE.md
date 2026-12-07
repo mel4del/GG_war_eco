@@ -96,6 +96,21 @@ Les marqueurs sont conservés dans `src/data/payment_claims/` ; ce dossier doit 
 
 ---
 
+### 📂 Configuration des catégories (Récépissés et Commandes terminées)
+Vous pouvez configurer une ou plusieurs catégories Discord pour les récépissés et les commandes terminées dans `.env` (séparées par des virgules) :
+
+```env
+# Récépissés / résumés de commande (un ou plusieurs IDs séparés par des virgules)
+ORDER_SUMMARY_CATEGORY_IDS=1479503110270619679
+
+# Commandes terminées (un ou plusieurs IDs séparés par des virgules)
+COMPLETED_ORDER_CATEGORY_IDS=1576891109714559167,1576891109714559168
+```
+
+Le bot remplira successivement les catégories spécifiées (limite Discord de 50 salons par catégorie), puis créera ou réutilisera automatiquement des catégories de débordement si toutes sont pleines.
+
+---
+
 ## Fichier de configuration
 
 **Localisation**: `src/data/wareco_config.json`

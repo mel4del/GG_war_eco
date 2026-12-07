@@ -262,3 +262,42 @@ test('le bilan conserve les résumés déplacés, y compris dans les catégories
   assert.match(interaction.response.content, /Tickets payés: \*\*4\*\*/);
   assert.match(interaction.response.content, /Total reçu: \*\*1 000 GG\*\*/);
 });
+
+test('plusieurs catégories de commandes terminées sont remplies successivement et reconnues', async () => {
+  const previousEnv = process.env.COMPLETED_ORDER_CATEGORY_IDS;
+  process.env.COMPLETED_ORDER_CATEGORY_IDS = 'completed-1, completed-2';
+  try {
+    const { getCompletedOrderCategoryIds, isInCategoryFamily, moveToCategory } = require('../src/data/orderCategories');
+    assert.deepEqual(getCompletedOrderCategoryIds(), ['completed-1', 'completed-2']);
+
+    const { guild, cache, category, fill } = makeGuild();
+    category('completed-1', 'commandes terminées 1');
+    category('completed-2', 'commandes terminées 2');
+    fill('completed-1', 50); // Première catégorie pleine
+    fill('completed-2', 10); // Deuxième catégorie avec de la place
+
+    const moves = [];
+    const targetCategory = await moveToCategory(guild, 'completed', async (parentId) => {
+      moves.push(parentId);
+    });
+
+    assert.equal(targetCategory.id, 'completed-2');
+    assert.deepEqual(moves, ['completed-2']);
+
+    // Vérifier la reconnaissance dans la famille de catégories
+    const dummyChannel1 = { parentId: 'completed-1' };
+    const dummyChannel2 = { parentId: 'completed-2' };
+    const dummyOther = { parentId: 'other-cat' };
+
+    assert.equal(await isInCategoryFamily(guild, dummyChannel1, 'completed'), true);
+    assert.equal(await isInCategoryFamily(guild, dummyChannel2, 'completed'), true);
+    assert.equal(await isInCategoryFamily(guild, dummyOther, 'completed'), false);
+  } finally {
+    if (previousEnv !== undefined) {
+      process.env.COMPLETED_ORDER_CATEGORY_IDS = previousEnv;
+    } else {
+      delete process.env.COMPLETED_ORDER_CATEGORY_IDS;
+    }
+  }
+});
+

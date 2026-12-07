@@ -1,7 +1,7 @@
 const { SlashCommandBuilder, MessageFlags } = require('discord.js');
 const fs = require('fs').promises;
 const path = require('path');
-const { ARTICLES_DB, getArticlePrice, setArticlePrice } = require('../data/articleCatalog');
+const { ARTICLES_DB, getArticlePrice, formatArticlePrice, parseArticlePrice, setArticlePrice } = require('../data/articleCatalog');
 const { getConfig, updateConfig, getConfigValue } = require('../data/configManager');
 const { ORDER_SUMMARY_CATEGORY_ID, COMPLETED_ORDER_CATEGORY_ID, getCategoryFamilyIds } = require('../data/orderCategories');
 
@@ -90,7 +90,7 @@ function extractResourcesFromSummaryText(content) {
     const value = match ? parseNumber(match[1]) : 0;
 
     if (line.includes('composant')) totals.composants += value;
-    if (line.includes('souffre')) totals.souffre += value;
+    if (line.includes('souffre') || line.includes('sulfur')) totals.souffre += value;
     if (line.includes('pcmat')) totals.pcmat += value;
     if (line.includes('rmat')) totals.rmat += value;
     if (line.includes('hemat')) totals.hemat += value;
@@ -233,12 +233,6 @@ function formatSaleCategoryStatus(disabled) {
     .join('\n');
 }
 
-function formatArticlePrices() {
-  return Object.keys(ARTICLES_DB)
-    .map(article => `• **${article}** : ${formatNumber(getArticlePrice(article))} GG coins`)
-    .join('\n');
-}
-
 async function refreshWarEcoMenu(guild) {
   const menuChannelId = process.env.ID_SALON_MENU;
   if (!guild || !menuChannelId) return;
@@ -368,12 +362,11 @@ module.exports = (client) => {
         .setRequired(false)
         .setAutocomplete(true)
     )
-    .addIntegerOption(option =>
+    .addStringOption(option =>
       option
         .setName('montant')
-        .setDescription('Nouveau prix en GG coins')
-        .setMinValue(0)
-        .setMaxValue(2147483647)
+        .setDescription('Exemple : 2000 comp + 40 rare metal')
+        .setMaxLength(100)
         .setRequired(false)
     );
 
@@ -604,9 +597,17 @@ module.exports = (client) => {
       const article = interaction.options.getString('article');
 
       if (action === 'list') {
-        return await interaction.editReply({
-          content: `💰 **Prix actuels des articles**\n\n${formatArticlePrices()}`
-        });
+        const pages = ['💰 **Prix actuels des articles**'];
+        for (const id of Object.keys(ARTICLES_DB)) {
+          const line = `• **${ARTICLES_DB[id].label}** : ${formatArticlePrice(getArticlePrice(id))}`;
+          if (pages[pages.length - 1].length + line.length + 1 > 1900) pages.push('💰 **Prix actuels (suite)**');
+          pages[pages.length - 1] += `\n${line}`;
+        }
+        await interaction.editReply({ content: pages[0] });
+        for (const content of pages.slice(1)) {
+          await interaction.followUp({ content, flags: MessageFlags.Ephemeral });
+        }
+        return;
       }
 
       if (action !== 'set' || !article) {
@@ -615,10 +616,10 @@ module.exports = (client) => {
         });
       }
 
-      const amount = interaction.options.getInteger('montant');
-      if (amount === null || amount < 0) {
+      const amount = interaction.options.getString('montant');
+      if (!parseArticlePrice(amount)) {
         return await interaction.editReply({
-          content: '❌ Veuillez indiquer un montant valide supérieur ou égal à 0.'
+          content: '❌ Prix invalide. Exemple : `2000 comp + 40 rare metal` ou `500 GG coins`.'
         });
       }
 
@@ -636,7 +637,7 @@ module.exports = (client) => {
       }
 
       return await interaction.editReply({
-        content: `✅ Prix mis à jour pour **${ARTICLES_DB[article].label}** :\n${formatNumber(previousPrice)} GG coins → **${formatNumber(amount)} GG coins**.`
+        content: `✅ Prix mis à jour pour **${ARTICLES_DB[article].label}** :\n${formatArticlePrice(previousPrice)} → **${formatArticlePrice(getArticlePrice(article))}**.`
       });
     }
 

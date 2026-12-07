@@ -1,3 +1,43 @@
+/**
+ * =========================================================================================
+ * 📌 CANAUX & CATÉGORIES DISCORD NÉCESSAIRES AU FONCTIONNEMENT DU BOT
+ * Serveur Discord (GUILD_ID: 835216659874578503) : https://discord.com/channels/835216659874578503
+ *
+ * 1. 📋 Salon Menu (création des tickets par les clients) :
+ *    - Variable .env : ID_SALON_MENU
+ *    - ID par défaut : 1534596784058269767
+ *    - Lien Discord  : https://discord.com/channels/835216659874578503/1534596784058269767
+ *
+ * 2. 🎫 Catégorie des Tickets (création initiale des tickets de commande) :
+ *    - Variable .env : ID_CATEGORY_TICKETS
+ *    - ID par défaut : 1471879298078998588
+ *    - Lien Discord  : https://discord.com/channels/835216659874578503/1471879298078998588
+ *
+ * 3. 🅿️ Salon Parking (tableau de bord & réservation des tanks BT/FBT/SPG) :
+ *    - Variable .env : PARKING_CHANNEL_ID
+ *    - ID par défaut : 1485327767733010544
+ *    - Lien Discord  : https://discord.com/channels/835216659874578503/1485327767733010544
+ *
+ * 4. 💳 Catégorie Paiement (déplacement du ticket lors de la validation du panier / checkout) :
+ *    - Variable .env : ID_CATEGORY_PAYMENT
+ *    - ID par défaut : 1458764274305335367
+ *    - Lien Discord  : https://discord.com/channels/835216659874578503/1458764274305335367
+ *
+ * 5. 🧾 Catégorie(s) Récépissés / Résumés (ticket renommé résumé-... après paiement validé) :
+ *    - Variable .env : ORDER_SUMMARY_CATEGORY_IDS (ou ORDER_SUMMARY_CATEGORY_ID)
+ *    - ID par défaut : 1479503110270619679
+ *    - Lien Discord  : https://discord.com/channels/835216659874578503/1479503110270619679
+ *
+ * 6. 📦 Catégorie(s) Commandes Terminées (déplacement après « Commande produite et réceptionnée ») :
+ *    - Variable .env : COMPLETED_ORDER_CATEGORY_IDS (ou COMPLETED_ORDER_CATEGORY_ID)
+ *    - ID par défaut : 1576891109714559167
+ *    - Lien Discord  : https://discord.com/channels/835216659874578503/1576891109714559167
+ *
+ * 7. 🛡️ Rôle Vendeur (optionnel, sinon cherche un rôle nommé "vendeur") :
+ *    - Variable .env : SELLER_ROLE_ID
+ * =========================================================================================
+ */
+
 require("dotenv").config({ override: true });
 const fs = require("fs");
 const path = require("path");
@@ -38,7 +78,7 @@ const vehicleImageDirectory = path.join(__dirname, "assets", "vehicles");
 const vehicleImageFiles = fs.readdirSync(vehicleImageDirectory)
   .filter(filename => /\.png$/i.test(filename))
   .sort((a, b) => a.localeCompare(b));
-console.log("🖼️ [startup] Chemins des images du catalogue :");
+//console.log("🖼️ [startup] Chemins des images du catalogue :");
 for (const filename of vehicleImageFiles) {
   console.log(`  - ${path.join(vehicleImageDirectory, filename)}`);
 }
@@ -46,7 +86,7 @@ for (const filename of vehicleImageFiles) {
 client.on("interactionCreate", async (interaction) => {
   // Lightweight log to confirm the bot receives interactions
   if (interaction.isButton && interaction.isButton()) {
-    console.log(`[interaction] button ${interaction.customId} from ${interaction.user?.id || "unknown"}`);
+  // console.log(`[interaction] button ${interaction.customId} from ${interaction.user?.id || "unknown"}`);
   }
   try {
     await buttonsHandler(interaction, client);
@@ -70,7 +110,7 @@ client.on("interactionCreate", async (interaction) => {
 });
 
 // 🔗 Listener pour ajouter automatiquement les utilisateurs mentionnés au ticket (via rôle temporaire)
-console.log("✅ [startup] Listener messageCreate enregistré");
+// console.log("✅ [startup] Listener messageCreate enregistré");
 client.on("messageCreate", async (message) => {
   try {
     // Ignorer les messages du bot
@@ -140,6 +180,14 @@ client.once(Events.ClientReady, async (c) => {
     console.log('✅ Gestionnaire des commandes slash initialisé');
   } catch (err) {
     console.error('[startup] Erreur lors de l\'initialisation des commandes:', err);
+  }
+
+  try {
+    const { getOrderSummaryCategoryIds, getCompletedOrderCategoryIds } = require('./src/data/orderCategories');
+    console.log(`📋 [startup] Catégories récépissés: ${getOrderSummaryCategoryIds().join(', ')}`);
+    console.log(`📦 [startup] Catégories commandes terminées: ${getCompletedOrderCategoryIds().join(', ')}`);
+  } catch (err) {
+    console.warn('[startup] Impossible d\'afficher les catégories configurées:', err.message);
   }
   
   try {

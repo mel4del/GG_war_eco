@@ -4,13 +4,13 @@ const {
   ButtonStyle,
   PermissionFlagsBits,
   ChannelType,
-  StringSelectMenuBuilder,
-  EmbedBuilder
+  StringSelectMenuBuilder
 } = require("discord.js");
 const fs = require('fs').promises;
 const path = require('path');
 const { getDisabledSaleCategories } = require("../interactions/commands");
-const { ARTICLES_DB, getArticlePrice, getArticlePriceBreakdown } = require("../data/articleCatalog");
+const { ARTICLES_DB, getArticlePrice, formatArticlePrice, parseArticlePrice } = require("../data/articleCatalog");
+const { renderArticleCatalog } = require("../messages/articleCatalog");
 
 // Helper: format number with spaces (e.g. 10000 -> "10 000")
 const formatNumber = (n) => n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
@@ -24,10 +24,7 @@ class TicketManager {
   }
 
   getPrice = (id) => getArticlePrice(id);
-  getPriceLabel = (id) => {
-    const price = getArticlePrice(id);
-    return typeof price === 'number' ? `${formatNumber(price)} GG coins` : price;
-  };
+  getPriceLabel = (id) => formatArticlePrice(getArticlePrice(id));
   getCat = (id) => ARTICLES_DB[id]?.cat || null;
   getTankArticles = () => Object.entries(ARTICLES_DB).filter(([_, v]) => v.cat === 'tank').map(([id, v]) => ({ id, label: v.label }));
   getPlaneArticles = () => Object.entries(ARTICLES_DB).filter(([_, v]) => v.cat === 'plane').map(([id, v]) => ({ id, label: v.label }));
@@ -69,65 +66,52 @@ class TicketManager {
       const filename = `${article.label.replace(/[<>:"/\\|?*]/g, '_')}.png`;
       return [{ label: article.label, path: await findImage(filename) }];
     }));
-    let canAttach = true;
-    if (images.some(group => group.some(image => image.path))) {
-      let permissions = channel.permissionsFor(this.client.user.id);
-      if (!permissions) {
-        try {
-          const member = await channel.guild.members.fetch(this.client.user.id);
-          permissions = channel.permissionsFor(member);
-        } catch (error) {
-          console.error('[catalogue] Impossible de vérifier les permissions du bot :', error);
-        }
+    let permissions = channel.permissionsFor(this.client.user.id);
+    if (!permissions) {
+      try {
+        const member = await channel.guild.members.fetch(this.client.user.id);
+        permissions = channel.permissionsFor(member);
+      } catch (error) {
+        console.error('[catalogue] Impossible de vérifier les permissions du bot :', error);
       }
-      canAttach = Boolean(permissions?.has(PermissionFlagsBits.AttachFiles));
     }
+    const canAttach = Boolean(permissions?.has(PermissionFlagsBits.AttachFiles));
     if (!canAttach) console.error('[catalogue] Le bot ne peut pas joindre les images dans ce salon.');
 
-    let firstMessage = true;
-    let embeds = [];
-    let files = [];
-    const sendEmbeds = async () => {
-      if (!embeds.length) return;
-      await channel.send({
-        ...(firstMessage ? { content: '📷 **Catalogue des articles**' } : {}),
-        embeds,
-        ...(files.length ? { files } : {})
-      });
-      firstMessage = false;
-      embeds = [];
-      files = [];
-    };
-    for (let i = 0; i < articles.length; i++) {
-      const article = articles[i];
-      if (article.id === 'LH / Bowhead' && images[i].length === 2) {
-        await sendEmbeds();
-        const available = images[i].filter(image => image.path && canAttach);
-        const missing = images[i].filter(image => !image.path).map(image => image.label);
-        let content = `${firstMessage ? '📷 **Catalogue des articles**\n\n' : ''}**${article.label}**\n${this.getPriceLabel(article.id)}`;
-        if (available.length) content += `\nImages : ${available.map(image => image.label).join(' | ')}`;
-        if (missing.length) content += `\n⚠️ Image non disponible : ${missing.join(', ')}.`;
-        if (!canAttach) content += '\n⚠️ Le bot ne peut pas joindre les images.';
-        await channel.send({
-          content,
-          ...(available.length ? { files: available.map((image, index) => ({ attachment: image.path, name: `article-${i}-${index}.png` })) } : {})
-        });
-        firstMessage = false;
-        continue;
-      }
-      const embed = new EmbedBuilder().setTitle(article.label);
-      let description = this.getPriceLabel(article.id);
-      if (images[i][0].path && canAttach) {
-        const name = `article-${i}.png`;
-        files.push({ attachment: images[i][0].path, name });
-        embed.setImage(`attachment://${name}`);
-      } else {
-        description += canAttach ? '\n⚠️ Image non disponible.' : '\n⚠️ Le bot ne peut pas joindre les images.';
-      }
-      embeds.push(embed.setDescription(description));
-      if (embeds.length === 10) await sendEmbeds();
+    const regularArticles = articles.filter(article => ARTICLES_DB[article.id]?.type !== 'part');
+    const partArticles = articles.filter(article => ARTICLES_DB[article.id]?.type === 'part');
+    const pages = [];
+    for (let i = 0; i < regularArticles.length; i += 8) {
+      pages.push(regularArticles.slice(i, i + 8));
     }
-    await sendEmbeds();
+    if (partArticles.length) {
+      if (pages.length) pages[pages.length - 1].push(...partArticles);
+      else pages.push(partArticles);
+    }
+
+    const imagesByArticleId = new Map(articles.map((article, index) => [article.id, images[index]]));
+    for (const [pageIndex, pageArticles] of pages.entries()) {
+      const page = pageArticles.map(article => ({
+        type: ARTICLES_DB[article.id]?.type,
+        label: article.label,
+        price: this.getPriceLabel(article.id),
+        images: imagesByArticleId.get(article.id)
+      }));
+      const missing = page.flatMap(article => article.images.filter(image => !image.path).map(image => image.label));
+      if (canAttach) {
+        const attachment = await renderArticleCatalog(page);
+        await channel.send({
+          content: `📷 **Catalogue des articles**${missing.length ? `\n⚠️ Image non disponible : ${missing.join(', ')}.` : ''}`,
+          files: [{ attachment, name: `catalogue-${pageIndex + 1}.png` }]
+        });
+      } else {
+        await channel.send({
+          content: `📷 **Catalogue des articles**\n⚠️ Le bot ne peut pas joindre les images.\n\n${page.map(article =>
+            `**${article.label}** — ${article.price}`
+          ).join('\n')}${missing.length ? `\n⚠️ Image non disponible : ${missing.join(', ')}.` : ''}`
+        });
+      }
+    }
   }
 
   async renderCart(userId) {
@@ -135,11 +119,21 @@ class TicketManager {
     const total = { gg: 0, resources: {} };
     let txt = '🛒 **Ton panier**\n\n';
     let hasItems = false;
+    const unpricedParts = [];
     for (let a of this.getArticles()) {
       const item = cart.find(i => i.article === a.id);
       let qty = item ? item.quantity : 0;
       if (qty > 0) {
-        const breakdown = getArticlePriceBreakdown(a.id);
+        const price = getArticlePrice(a.id);
+        const breakdown = parseArticlePrice(price);
+        if (!breakdown && ARTICLES_DB[a.id]?.type === 'part') {
+          txt += `• **${a.id}** x${formatNumber(qty)} (${this.getPriceLabel(a.id)})\n`;
+          unpricedParts.push(a.id);
+          hasItems = true;
+          continue;
+        }
+        if (!breakdown) throw new Error(`Prix invalide pour l'article ${a.id} : ${price}`);
+
         total.gg += breakdown.gg * qty;
         for (const [resource, quantity] of Object.entries(breakdown.resources)) {
           total.resources[resource] = (total.resources[resource] || 0) + quantity * qty;
@@ -156,7 +150,12 @@ class TicketManager {
     for (const [resource, quantity] of Object.entries(total.resources)) {
       totalParts.push(`${formatNumber(quantity)} ${resource}`);
     }
-    txt += `\n💰 **Total : ${totalParts.join(' + ')}**`;
+    if (totalParts.length || unpricedParts.length === 0) {
+      txt += `\n💰 **Total : ${totalParts.join(' + ')}**`;
+    }
+    if (unpricedParts.length) {
+      txt += `\n⚠️ Prix à définir pour : ${unpricedParts.join(', ')}. Ces pièces ne sont pas incluses dans le total.`;
+    }
     return txt;
   }
 

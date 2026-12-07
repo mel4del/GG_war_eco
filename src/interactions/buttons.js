@@ -6,7 +6,7 @@ const TicketManager = require("../managers/TicketManager");
 const CartManager = require("../managers/CartManager");
 const parkingBoard = require("../ui/parkingBoard");
 const { getBlockedResources } = require("./commands");
-const { ARTICLES_DB, getArticlePriceBreakdown } = require("../data/articleCatalog");
+const { ARTICLES_DB, getArticlePriceBreakdown, parseArticlePrice } = require("../data/articleCatalog");
 const { getConfigValue } = require("../data/configManager");
 const { lockPayment, unlockPayment } = require("../data/paymentLockManager");
 const { claimPayment, completePayment } = require("../data/paymentClaimManager");
@@ -17,6 +17,14 @@ const { ORDER_SUMMARY_CATEGORY_ID, COMPLETED_ORDER_CATEGORY_ID, isInCategoryFami
 const cartManager = new CartManager();
 const MAX_VEHICLES_PER_ORDER = () => getConfigValue('limits.max_vehicles_per_order', 3);
 const MAX_SPECIAL_PRICE = () => getConfigValue('limits.max_special_price', 200000);
+const PART_ARTICLE_IDS = Object.entries(ARTICLES_DB)
+  .filter(([, article]) => article.type === 'part')
+  .map(([articleId]) => articleId);
+const getPartQuantityInputId = (articleId) => `part_quantity_${articleId.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
+const PART_SELECTION_MODAL_PREFIX = 'part_selection_quantity:';
+const getUnpricedArticleLabels = (cart) => cart
+  .filter(item => !parseArticlePrice(ARTICLES_DB[item.article]?.price))
+  .map(item => ARTICLES_DB[item.article]?.label || item.article);
 // single TicketManager instance shared across interactions to ensure per-user locks work
 let ticketManager = null;
 // payment sessions per channel while user fills payment steps
@@ -50,6 +58,7 @@ async function hasOpenPaymentButton(channel) {
 const RATES = {
   composants: 1,
   rare_metal: 0,
+  souffre: 0,
   Autre: 0
 };
 
@@ -98,10 +107,19 @@ const parseNumber = (s) => {
   const n = parseInt(cleaned, 10);
   return Number.isNaN(n) || n < 0 ? 0 : n;
 };
-const getCartVehicleCount = (cart) => cart.reduce(
-  (total, item) => total + (Number(item.quantity) || 0),
+const getCartArticleCount = (cart) => cart.reduce(
+  (total, item) => total + (
+    ARTICLES_DB[item.article]?.type === 'part'
+      ? (Number(item.quantity) > 0 ? 1 : 0)
+      : Number(item.quantity) || 0
+  ),
   0
 );
+const wouldExceedArticleLimit = (cart, articleId) => {
+  const alreadySelected = cart.some(item => item.article === articleId && Number(item.quantity) > 0);
+  const addedCount = ARTICLES_DB[articleId]?.type === 'part' && alreadySelected ? 0 : 1;
+  return getCartArticleCount(cart) + addedCount > MAX_VEHICLES_PER_ORDER();
+};
 
 // Helper: récupérer les infos du propriétaire du ticket (username + régiment entre crochets)
 const getOwnerIdentity = async (guild, ownerId) => {
@@ -126,10 +144,11 @@ const getOwnerIdentity = async (guild, ownerId) => {
 const PAYMENT_RESOURCE_CONFIG = {
   composants: { label: 'Composants', placeholder: '1 composant' },
   rare_metal: { label: 'Rare metal', placeholder: '40 rare metal' },
+  souffre: { label: 'Sulfur', placeholder: '1 sulfur' },
   Autre: { label: 'Autre', placeholder: 'ASK' }
 };
 
-const PAYMENT_RESOURCE_ORDER = ['composants', 'rare_metal', 'Autre'];
+const PAYMENT_RESOURCE_ORDER = ['composants', 'rare_metal', 'souffre', 'Autre'];
 const TICKET_LOG_RESOURCES = [
   { key: 'composants', label: 'Composants' },
   { key: 'souffre', label: 'Souffre' },
@@ -140,17 +159,24 @@ const TICKET_LOG_RESOURCES = [
 ];
 
 const getRequiredResourceLabel = (resource) => {
-  if (resource === 'comp' || resource === 'composants') return 'composants';
-  if (resource === 'rare metal' || resource === 'rare_metal') return 'rare_metal';
+  if (resource === 'comp' || resource === 'compo' || resource === 'composants') return 'composants';
+  if (resource === 'rare' || resource === 'rare metal' || resource === 'rare_metal') return 'rare_metal';
+  if (resource === 'sulfur' || resource === 'sulphur' || resource === 'soufre' || resource === 'souffre') return 'souffre';
   return resource;
 };
 
 const formatRequiredResources = (requiredResources = {}) => Object.entries(requiredResources)
   .map(([resource, quantity]) => {
-    const label = TICKET_LOG_RESOURCES.find(item => item.key === resource)?.label || resource;
+    const label = PAYMENT_RESOURCE_CONFIG[resource]?.label || TICKET_LOG_RESOURCES.find(item => item.key === resource)?.label || resource;
     return `**${formatNumber(quantity)} ${label}**`;
   })
   .join(' + ');
+const formatRequiredResourceLines = (requiredResources = {}) => Object.entries(requiredResources)
+  .map(([resource, quantity]) => {
+    const label = PAYMENT_RESOURCE_CONFIG[resource]?.label || TICKET_LOG_RESOURCES.find(item => item.key === resource)?.label || resource;
+    return `• **${label}:** ${formatNumber(quantity)}`;
+  })
+  .join('\n');
 const PAID_TICKETS_FILE = path.join(__dirname, '..', 'data', 'paid_tickets.json');
 
 const hasSellerRole = (member) => {
@@ -286,7 +312,9 @@ const buildReceiptContent = (receipt) => {
   const extraEntries = TICKET_LOG_RESOURCES.filter(r => extras[r.key] > 0);
   const extraTotal = extraEntries.reduce((sum, r) => sum + extras[r.key], 0);
   const extraLines = extraEntries.map(r => `• **${r.label} (ajout):** ${formatNumber(extras[r.key])}`);
-  const summary = [receipt.paymentSummary, ...extraLines].join('\n');
+  const summary = [Object.keys(requiredResources).length > 0
+    ? formatRequiredResourceLines(requiredResources)
+    : receipt.paymentSummary, ...extraLines].join('\n');
 
   let providedText;
   let annotation = receipt.annotation;
@@ -299,13 +327,13 @@ const buildReceiptContent = (receipt) => {
     const resourceLines = Object.entries(requiredResources)
       .map(([key, required]) => {
         const provided = providedResources[key] || 0;
-        const label = TICKET_LOG_RESOURCES.find(item => item.key === key)?.label || key;
+        const label = PAYMENT_RESOURCE_CONFIG[key]?.label || TICKET_LOG_RESOURCES.find(item => item.key === key)?.label || key;
         return `• **${label}:** ${formatNumber(provided)} / ${formatNumber(required)}`;
       });
     const missing = Object.entries(requiredResources)
       .filter(([key, required]) => (providedResources[key] || 0) < required)
       .map(([key, required]) => {
-        const label = TICKET_LOG_RESOURCES.find(item => item.key === key)?.label || key;
+        const label = PAYMENT_RESOURCE_CONFIG[key]?.label || TICKET_LOG_RESOURCES.find(item => item.key === key)?.label || key;
         return `${formatNumber(required - (providedResources[key] || 0))} ${label}`;
       });
     providedText = resourceLines.join('\n') || 'Aucune ressource fournie';
@@ -503,15 +531,8 @@ async function _sendPaymentDetailsMessage(interaction, session) {
     .setLabel('🗑️ Supprimer le ticket')
     .setStyle(ButtonStyle.Danger);
 
-    // Calculer le total actuel
-    const totalGG = availableResources.reduce((sum, resourceKey) => {
-      const qty = session.paymentResources[resourceKey] || 0;
-      return sum + (qty * RATES[resourceKey]);
-    }, 0);
-    const totalRounded = Math.round(totalGG * 10) / 10;
     const required = Number(session.total) || 0;
     const requiredText = formatRequiredResources(session.requiredResources) || formatPayableAmount(required);
-    const diff = Math.round((totalRounded - required) * 10) / 10;
 
     let blockedInfo = '';
     if (blocked.size > 0) {
@@ -528,7 +549,7 @@ async function _sendPaymentDetailsMessage(interaction, session) {
     }).join('\n');
 
     const paymentPayload = {
-      content: `💰 **À payer (en une seule fois):** ${requiredText}\n\nChoisis **Paiement normal** pour fournir exactement ces ressources, ou **Paiement spécial** pour proposer une autre offre au responsable. Les paiements en plusieurs fois ne sont pas prévus.\n\n📦 **Ressources actuelles:**\n${resourcesSummary}\n\n**Total ressources:** ${formatNumber(totalRounded)} GG | **Différence:** ${diff >= 0 ? '+' : ''}${formatNumber(diff)} GG${blockedInfo}\n\n💡 Clique sur "📤 Envoyer au vendeur" pour confirmer le paiement.`,
+      content: `💰 **À payer (en une seule fois):** ${requiredText}\n\nChoisis **Paiement normal** pour fournir exactement ces ressources, ou **Paiement spécial** pour proposer une autre offre au responsable. Les paiements en plusieurs fois ne sont pas prévus.\n\n📦 **Ressources actuelles:**\n${resourcesSummary}${blockedInfo}\n\n💡 Clique sur "📤 Envoyer au vendeur" pour confirmer le paiement.`,
       components: [
         new ActionRowBuilder().addComponents(buildPaymentTypeMenu()),
         new ActionRowBuilder().addComponents(resetResourceBtn, sendToVendorBtn, closeTicketBtn),
@@ -642,6 +663,53 @@ module.exports = async (interaction, client) => {
       const code = err?.code || err?.rawError?.code;
       if (code === 10062 || code === 40060) interaction._invalid = true;
       try { await interaction.channel?.send(payload.content || payload); } catch (e) { }
+    }
+  };
+  const respondWithCheckoutConfirmation = async () => {
+    const confirmButton = new ButtonBuilder()
+      .setCustomId('confirm_checkout')
+      .setLabel('Confirmer')
+      .setStyle(ButtonStyle.Success);
+    const returnButton = new ButtonBuilder()
+      .setCustomId('cancel_checkout')
+      .setLabel('Retour')
+      .setStyle(ButtonStyle.Secondary);
+
+    await safeRespond({
+      content: `🧾 **Récapitulatif de ta commande**\n\n${await ticketManager.renderCart(interaction.channel.id)}\n\nConfirmer la création du ticket numéroté ?`,
+      components: [new ActionRowBuilder().addComponents(confirmButton, returnButton)],
+      flags: MessageFlags.Ephemeral
+    });
+  };
+  const showPartQuantityModal = async (articleId, cart) => {
+    if (wouldExceedArticleLimit(cart, articleId)) {
+      await safeRespond({
+        content: `❌ Une commande est limitée à ${MAX_VEHICLES_PER_ORDER()} articles au total.`,
+        flags: MessageFlags.Ephemeral
+      });
+      return;
+    }
+
+    const articleIndex = PART_ARTICLE_IDS.indexOf(articleId);
+    if (articleIndex < 0) throw new Error(`Article de type part absent du catalogue de pièces : ${articleId}`);
+    const currentQuantity = cart.find(item => item.article === articleId)?.quantity || 0;
+    const modal = new ModalBuilder()
+      .setCustomId(`${PART_SELECTION_MODAL_PREFIX}${articleIndex}`)
+      .setTitle(`Quantité de ${articleId}`);
+    const quantityInput = new TextInputBuilder()
+      .setCustomId(getPartQuantityInputId(articleId))
+      .setLabel(`Quantité de ${articleId}`)
+      .setStyle(TextInputStyle.Short)
+      .setRequired(true)
+      .setMaxLength(16)
+      .setPlaceholder('0')
+      .setValue(String(currentQuantity));
+    modal.addComponents(new ActionRowBuilder().addComponents(quantityInput));
+
+    try {
+      await interaction.showModal(modal);
+    } catch (err) {
+      if (err?.code !== 10062 && err?.code !== 40060) throw err;
     }
   };
 
@@ -962,6 +1030,68 @@ module.exports = async (interaction, client) => {
     return;
   }
 
+  if (interaction.isModalSubmit() && interaction.customId.startsWith(PART_SELECTION_MODAL_PREFIX)) {
+    const topic = interaction.channel.topic || '';
+    let ownerId = topic.match(/owner:\s*(\d+)/)?.[1] || null;
+    if (!ownerId) ownerId = paymentSessions.get(interaction.channel.id)?.ownerId || null;
+    if (!ownerId || ownerId !== interaction.user.id) {
+      await safeRespond({ content: "❌ Seul le propriétaire du ticket peut modifier le panier.", flags: MessageFlags.Ephemeral });
+      return;
+    }
+
+    const articleIndexText = interaction.customId.slice(PART_SELECTION_MODAL_PREFIX.length);
+    const articleId = /^\d+$/.test(articleIndexText) ? PART_ARTICLE_IDS[Number(articleIndexText)] : null;
+    if (!articleId || ARTICLES_DB[articleId]?.type !== 'part') {
+      await safeRespond({ content: "❌ Le formulaire de quantité n'est pas valide. Sélectionne à nouveau l'article.", flags: MessageFlags.Ephemeral });
+      return;
+    }
+
+    const rawQuantity = interaction.fields.getTextInputValue(getPartQuantityInputId(articleId)).trim();
+    if (!/^\d+$/.test(rawQuantity) || !Number.isSafeInteger(Number(rawQuantity))) {
+      await safeRespond({ content: "❌ Saisis une quantité entière positive ou nulle.", flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const quantity = Number(rawQuantity);
+
+    const cart = await cartManager.getCart(interaction.channel.id);
+    const proposedCart = cart.filter(item => item.article !== articleId);
+    if (quantity > 0) proposedCart.push({ article: articleId, quantity });
+    if (getCartArticleCount(proposedCart) > MAX_VEHICLES_PER_ORDER()) {
+      await safeRespond({
+        content: `❌ Une commande est limitée à ${MAX_VEHICLES_PER_ORDER()} articles au total.`,
+        flags: MessageFlags.Ephemeral
+      });
+      return;
+    }
+
+    await cartManager.setItemQuantity(interaction.channel.id, articleId, quantity);
+    const cartContent = `🧾 **Selection des articles**\n\n${await ticketManager.renderCart(interaction.channel.id)}`;
+    try {
+      const messages = await interaction.channel.messages.fetch({ limit: 20 });
+      const cartMessage = messages.find(message =>
+        message.author?.id === client.user.id
+        && message.components?.some(row =>
+          row.components?.some(component => component.customId === 'add_item')
+        )
+      );
+      if (cartMessage) await cartMessage.edit({ content: cartContent });
+      else await interaction.channel.send({ content: cartContent });
+    } catch (error) {
+      console.error('[cart] Impossible de mettre à jour le panier après la saisie de quantité :', error);
+      await safeRespond({
+        content: `✅ Quantité enregistrée pour ${articleId}, mais le récapitulatif du panier n'a pas pu être actualisé.`,
+        flags: MessageFlags.Ephemeral
+      });
+      return;
+    }
+
+    await safeRespond({
+      content: `✅ Quantité de **${articleId}** mise à jour : ${quantity}.`,
+      flags: MessageFlags.Ephemeral
+    });
+    return;
+  }
+
   // Validation / checkout
   if (interaction.isButton() && (interaction.customId === 'checkout' || interaction.customId === 'confirm_checkout')) {
     // ensure only the ticket owner can validate — robust extraction + session fallback
@@ -984,27 +1114,31 @@ module.exports = async (interaction, client) => {
       await safeRespond({ content: "❌ Ton panier est vide. Ajoute des véhicules avant de valider.", flags: MessageFlags.Ephemeral });
       return;
     }
-    if (getCartVehicleCount(cart) > MAX_VEHICLES_PER_ORDER()) {
+    if (getCartArticleCount(cart) > MAX_VEHICLES_PER_ORDER()) {
       await safeRespond({
-        content: `❌ Une commande est limitée à ${MAX_VEHICLES_PER_ORDER()} véhicules au total. Réduis les quantités avant de valider.`,
+        content: `❌ Une commande est limitée à ${MAX_VEHICLES_PER_ORDER()} articles au total. Réduis les quantités avant de valider.`,
         flags: MessageFlags.Ephemeral
       });
       return;
     }
 
     if (interaction.customId === 'checkout') {
-      const confirmButton = new ButtonBuilder()
-        .setCustomId('confirm_checkout')
-        .setLabel('Confirmer')
-        .setStyle(ButtonStyle.Success);
-      const returnButton = new ButtonBuilder()
-        .setCustomId('cancel_checkout')
-        .setLabel('Retour')
-        .setStyle(ButtonStyle.Secondary);
+      const unpricedArticles = getUnpricedArticleLabels(cart);
+      if (unpricedArticles.length) {
+        await safeRespond({
+          content: `❌ Prix à définir pour : ${unpricedArticles.join(', ')}. Le paiement ne peut pas être confirmé tant que les prix unitaires ne sont pas configurés.`,
+          flags: MessageFlags.Ephemeral
+        });
+        return;
+      }
+      await respondWithCheckoutConfirmation();
+      return;
+    }
 
+    const unpricedArticles = getUnpricedArticleLabels(cart);
+    if (unpricedArticles.length) {
       await safeRespond({
-        content: `🧾 **Récapitulatif de ta commande**\n\n${await ticketManager.renderCart(interaction.channel.id)}\n\nConfirmer la création du ticket numéroté ?`,
-        components: [new ActionRowBuilder().addComponents(confirmButton, returnButton)],
+        content: `❌ Prix à définir pour : ${unpricedArticles.join(', ')}. Le paiement ne peut pas être confirmé tant que les prix unitaires ne sont pas configurés.`,
         flags: MessageFlags.Ephemeral
       });
       return;
@@ -1984,9 +2118,13 @@ module.exports = async (interaction, client) => {
 
     if (action === 'add') {
       const cart = await cartManager.getCart(interaction.channel.id);
-      if (getCartVehicleCount(cart) >= MAX_VEHICLES_PER_ORDER()) {
+      if (ARTICLES_DB[article]?.type === 'part') {
+        await showPartQuantityModal(article, cart);
+        return;
+      }
+      if (wouldExceedArticleLimit(cart, article)) {
         await safeRespond({
-          content: `❌ Une commande est limitée à ${MAX_VEHICLES_PER_ORDER()} véhicules au total.`,
+          content: `❌ Une commande est limitée à ${MAX_VEHICLES_PER_ORDER()} articles au total.`,
           flags: MessageFlags.Ephemeral
         });
         return;
@@ -2047,9 +2185,13 @@ module.exports = async (interaction, client) => {
 
     if (interaction.customId === 'add_item') {
       const cart = await cartManager.getCart(interaction.channel.id);
-      if (getCartVehicleCount(cart) >= MAX_VEHICLES_PER_ORDER()) {
+      if (ARTICLES_DB[article]?.type === 'part') {
+        await showPartQuantityModal(article, cart);
+        return;
+      }
+      if (wouldExceedArticleLimit(cart, article)) {
         await safeRespond({
-          content: `❌ Une commande est limitée à ${MAX_VEHICLES_PER_ORDER()} véhicules au total.`,
+          content: `❌ Une commande est limitée à ${MAX_VEHICLES_PER_ORDER()} articles au total.`,
           flags: MessageFlags.Ephemeral
         });
         return;
@@ -2106,9 +2248,9 @@ module.exports = async (interaction, client) => {
     // fetch current cart
     const cart = await cartManager.getCart(interaction.channel.id);
     if (!cart.length) return await safeRespond({ content: `<@${ownerId}>❌ Ton panier est vide.`, flags: MessageFlags.Ephemeral });
-    if (getCartVehicleCount(cart) > MAX_VEHICLES_PER_ORDER()) {
+    if (getCartArticleCount(cart) > MAX_VEHICLES_PER_ORDER()) {
       return await safeRespond({
-        content: `❌ Une commande est limitée à ${MAX_VEHICLES_PER_ORDER()} véhicules au total. Réduis les quantités avant de continuer.`,
+        content: `❌ Une commande est limitée à ${MAX_VEHICLES_PER_ORDER()} articles au total. Réduis les quantités avant de continuer.`,
         flags: MessageFlags.Ephemeral
       });
     }
@@ -2225,15 +2367,8 @@ module.exports = async (interaction, client) => {
       .setLabel('🗑️ Supprimer le ticket')
       .setStyle(ButtonStyle.Danger);
 
-    // Calculer le total actuel
-    const totalGG = availableResources.reduce((sum, resourceKey) => {
-      const qty = session.paymentResources[resourceKey] || 0;
-      return sum + (qty * RATES[resourceKey]);
-    }, 0);
-    const totalRounded = Math.round(totalGG * 10) / 10;
     const required = Number(session.total) || 0;
     const requiredText = formatRequiredResources(session.requiredResources) || formatPayableAmount(required);
-    const diff = Math.round((totalRounded - required) * 10) / 10;
 
     let blockedInfo = '';
     if (blocked.size > 0) {
@@ -2250,7 +2385,7 @@ module.exports = async (interaction, client) => {
     }).join('\n');
 
     await safeRespond({
-      content: `💰 **À payer (en une seule fois):** ${requiredText}\n\nChoisis **Paiement normal** pour fournir exactement ces ressources, ou **Paiement spécial** pour proposer une autre offre au responsable. Les paiements en plusieurs fois ne sont pas prévus.\n\n📦 **Ressources actuelles:**\n${resourcesSummary}\n\n**Total ressources:** ${formatNumber(totalRounded)} GG | **Différence:** ${diff >= 0 ? '+' : ''}${formatNumber(diff)} GG${blockedInfo}\n\n💡 Clique sur "📤 Envoyer au vendeur" pour confirmer le paiement.`,
+      content: `💰 **À payer (en une seule fois):** ${requiredText}\n\nChoisis **Paiement normal** pour fournir exactement ces ressources, ou **Paiement spécial** pour proposer une autre offre au responsable. Les paiements en plusieurs fois ne sont pas prévus.\n\n📦 **Ressources actuelles:**\n${resourcesSummary}${blockedInfo}\n\n💡 Clique sur "📤 Envoyer au vendeur" pour confirmer le paiement.`,
       components: [
         new ActionRowBuilder().addComponents(buildPaymentTypeMenu()),
         new ActionRowBuilder().addComponents(resetResourceBtn, sendToVendorBtn, closeTicketBtn),
@@ -2375,13 +2510,7 @@ module.exports = async (interaction, client) => {
     }
 
     // Reset all resource quantities to 0
-    session.paymentResources = {
-      composants: 0,
-      pcmat: 0,
-      rmat: 0,
-      hemat: 0,
-      rare_metal: 0
-    };
+    session.paymentResources = {};
 
     paymentSessions.set(interaction.channel.id, session);
     await _sendPaymentDetailsMessage(interaction, session);
@@ -2399,9 +2528,8 @@ module.exports = async (interaction, client) => {
     session.paymentType = interaction.values[0];
     if (session.paymentType === 'normal') {
       session.paymentResources = {
-        ...(session.paymentResources || {}),
+        ...session.requiredResources,
         composants: session.requiredResources?.composants || Number(session.total) || 0,
-        rare_metal: session.requiredResources?.rare_metal || 0
       };
     }
     paymentSessions.set(interaction.channel.id, session);
@@ -2704,10 +2832,14 @@ module.exports = async (interaction, client) => {
       const required = Number(session.total) || 0;
       const resourceDeficits = Object.entries(session.requiredResources || {})
         .filter(([key, quantity]) => (resourceCounts[key] || 0) < quantity)
-        .map(([key, quantity]) => `${formatNumber(quantity - (resourceCounts[key] || 0))} ${key}`);
+        .map(([key, quantity]) => {
+          const label = PAYMENT_RESOURCE_CONFIG[key]?.label || TICKET_LOG_RESOURCES.find(item => item.key === key)?.label || key;
+          return `${formatNumber(quantity - (resourceCounts[key] || 0))} ${label}`;
+        });
+      const hasResourceRequirements = Object.keys(session.requiredResources || {}).length > 0;
       const diff = resourceDeficits.length > 0
         ? -1
-        : Math.round((providedSum - required) * 10) / 10;
+        : hasResourceRequirements && required === 0 ? 0 : Math.round((providedSum - required) * 10) / 10;
 
       let annotation = '';
       const detail = `📊 Détail — Ressources fournies: ${formatNumber(resourceGGRounded)} GG, Requis: ${formatNumber(required)} GG, Diff: ${formatNumber(diff)} GG`;
@@ -2726,16 +2858,20 @@ module.exports = async (interaction, client) => {
       console.log(`[payments] ${detail}`);
 
       // Construire le récapitulatif
-      const resourceLines = PAYMENT_RESOURCE_ORDER
+      const resourceLines = [...new Set([...PAYMENT_RESOURCE_ORDER, ...Object.keys(session.requiredResources || {})])]
         .filter(key => resourceCounts[key] > 0)
         .map(key => {
-          const config = PAYMENT_RESOURCE_CONFIG[key];
-          return `• **${config.label}:** ${formatNumber(resourceCounts[key])}`;
+          const label = PAYMENT_RESOURCE_CONFIG[key]?.label || TICKET_LOG_RESOURCES.find(item => item.key === key)?.label || key;
+          return `• **${label}:** ${formatNumber(resourceCounts[key])}`;
         });
 
       const paymentSummary = resourceLines.length > 0
         ? resourceLines.join('\n')
         : '• Aucune ressource fournie';
+      const requiredSummary = hasResourceRequirements
+        ? formatRequiredResources(session.requiredResources)
+        : `${formatNumber(required)} GG`;
+      const providedTotalLine = hasResourceRequirements ? '' : `\n**Total fourni:** ${formatNumber(providedSum)} GG`;
 
       session.paymentSummary = paymentSummary;
       session.annotation = annotation;
@@ -2763,12 +2899,12 @@ module.exports = async (interaction, client) => {
         .setStyle(ButtonStyle.Danger);
 
       await safeRespond({
-        content: `${annotation}\n\n**Récapitulatif du paiement:**\n${paymentSummary}\n\n**Total:** ${formatNumber(providedSum)} GG / ${formatNumber(required)} GG requis\n\nLe vendeur doit d'abord accepter ou refuser ce sous-paiement.`,
+        content: `${annotation}\n\n**Récapitulatif du paiement:**\n${paymentSummary}\n\n**Montant requis:** ${requiredSummary}\n\nLe vendeur doit d'abord accepter ou refuser ce sous-paiement.`,
         flags: MessageFlags.Ephemeral
       });
 
       await interaction.channel.send({
-        content: `⚠️ **Sous-paiement détecté**\n**Acheteur:** ${identity.payerUsername} (${identity.regiment})\n\n**Paiement fourni:**\n${paymentSummary}\n\n**Total fourni:** ${formatNumber(providedSum)} GG\n**Montant requis:** ${formatNumber(required)} GG\n\n👉 Un vendeur doit accepter ou refuser ce montant avant la confirmation de réception.`,
+        content: `⚠️ **Sous-paiement détecté**\n**Acheteur:** ${identity.payerUsername} (${identity.regiment})\n\n**Paiement fourni:**\n${paymentSummary}${providedTotalLine}\n**Montant requis:** ${requiredSummary}\n\n👉 Un vendeur doit accepter ou refuser ce montant avant la confirmation de réception.`,
         components: [new ActionRowBuilder().addComponents(approveLowerBtn, refuseLowerBtn)]
       });
 
@@ -2785,7 +2921,7 @@ module.exports = async (interaction, client) => {
     }
 
     await safeRespond({
-      content: `${annotation}\n\n**Récapitulatif du paiement:**\n${paymentSummary}\n\n**Total:** ${formatNumber(providedSum)} GG / ${formatNumber(required)} GG requis\n\nUn vendeur va maintenant confirmer la réception.`,
+      content: `${annotation}\n\n**Récapitulatif du paiement:**\n${paymentSummary}\n\n**Montant requis:** ${requiredSummary}\n\nUn vendeur va maintenant confirmer la réception.`,
       flags: MessageFlags.Ephemeral
     });
 
