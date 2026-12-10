@@ -91,20 +91,20 @@ function setup() {
 test('seul un vendeur déplace le résumé et les permissions sont préservées', async () => {
   const { channel, message, moves, buyer, interact } = setup();
   const unauthorized = await interact(buyer);
-  assert.match(unauthorized.response.content, /Seul un vendeur/);
+  assert.match(unauthorized.response.content, /(?:Seul un vendeur|Only a seller)/i);
   assert.equal(unauthorized.response.flags, MessageFlags.Ephemeral);
   assert.equal(moves.length, 0);
 
   const result = await interact();
   assert.equal(result.deferOptions.flags, MessageFlags.Ephemeral);
-  assert.match(result.response.content, /déplacée/);
+  assert.match(result.response.content, /(?:déplacée|moved)/i);
   assert.equal(channel.parentId, COMPLETED_CATEGORY);
   assert.equal(moves[0].options.lockPermissions, false);
-  assert.match(message.content, /produite et réceptionnée/);
+  assert.match(message.content, /(?:produite et réceptionnée|produced and received)/i);
   assert.deepEqual(message.components[0].toJSON().components.map(button => button.custom_id), ['close_ticket']);
 
   const repeat = await interact();
-  assert.match(repeat.response.content, /déjà/);
+  assert.match(repeat.response.content, /(?:déjà|already)/i);
   assert.equal(moves.length, 1);
 });
 
@@ -112,11 +112,11 @@ test('le bouton ne déplace ni un autre ticket ni vers une catégorie invalide',
   const { channel, cache, moves, interact } = setup();
   channel.parentId = 'autre';
   const wrongChannel = await interact();
-  assert.match(wrongChannel.response.content, /résumé en attente/);
+  assert.match(wrongChannel.response.content, /(?:résumé en attente|pending summary)/i);
   channel.parentId = SUMMARY_CATEGORY;
   cache.get(COMPLETED_CATEGORY).type = ChannelType.GuildText;
   const invalidCategory = await interact();
-  assert.match(invalidCategory.response.content, /Impossible de déplacer/);
+  assert.match(invalidCategory.response.content, /(?:Impossible de déplacer|Cannot move)/i);
   assert.equal(moves.length, 0);
 });
 
@@ -125,17 +125,17 @@ test('un échec du déplacement est signalé et peut être retenté', async () =
   const move = channel.setParent;
   channel.setParent = async () => { throw new Error('permission refusée'); };
   const failure = await interact();
-  assert.match(failure.response.content, /Impossible de déplacer/);
+  assert.match(failure.response.content, /(?:Impossible de déplacer|Cannot move)/i);
   assert.equal(channel.parentId, SUMMARY_CATEGORY);
   channel.setParent = move;
-  assert.match((await interact()).response.content, /déplacée/);
+  assert.match((await interact()).response.content, /(?:déplacée|moved)/i);
 });
 
 test('un échec de mise à jour du message ne masque pas le déplacement réussi', async () => {
   const { channel, message, interact } = setup();
   message.edit = async () => { throw new Error('modification refusée'); };
   const result = await interact();
-  assert.match(result.response.content, /Commande déplacée.*pas pu être mis à jour/);
+  assert.match(result.response.content, /(?:Commande déplacée.*pas pu être mis à jour|Order moved.*could not be updated)/i);
   assert.equal(channel.parentId, COMPLETED_CATEGORY);
 });
 
@@ -158,7 +158,7 @@ test('des clics simultanés ne déplacent le résumé qu’une fois', async () =
   const first = interact();
   await waiting;
   const second = await interact();
-  assert.match(second.response.content, /déjà en cours/);
+  assert.match(second.response.content, /(?:déjà en cours|already in progress)/i);
   release();
   await first;
   assert.equal(moves.length, 1);
@@ -166,11 +166,12 @@ test('des clics simultanés ne déplacent le résumé qu’une fois', async () =
 
 test('une catégorie pleine utilise une catégorie de secours existante puis en crée une', async () => {
   const { channel, cache, created, category, fill, moves, interact } = setup();
+  channel.id = 'channel-overflow-test';
   fill(COMPLETED_CATEGORY, 50);
   category('overflow-2', 'commandes terminées 2');
   fill('overflow-2', 50);
   const result = await interact();
-  assert.match(result.response.content, /déplacée/);
+  assert.match(result.response.content, /(?:déplacée|moved)/i);
   assert.equal(created.length, 1);
   assert.equal(created[0].name, 'commandes terminées 3');
   assert.equal(created[0].type, ChannelType.GuildCategory);
@@ -178,10 +179,11 @@ test('une catégorie pleine utilise une catégorie de secours existante puis en 
   assert.equal(cache.get('created-1').name, 'commandes terminées 3');
 
   const secondWorld = setup();
+  secondWorld.channel.id = 'channel-second-world';
   secondWorld.fill(COMPLETED_CATEGORY, 50);
   secondWorld.category('overflow-2', 'commandes terminées 2');
   const reused = await secondWorld.interact();
-  assert.match(reused.response.content, /déplacée/);
+  assert.match(reused.response.content, /(?:déplacée|moved)/i);
   assert.equal(secondWorld.created.length, 0);
   assert.equal(secondWorld.channel.parentId, 'overflow-2');
   assert.equal(moves.length, 1);
@@ -259,8 +261,8 @@ test('le bilan conserve les résumés déplacés, y compris dans les catégories
     editReply: async (payload) => { interaction.response = payload; }
   };
   await handler(interaction);
-  assert.match(interaction.response.content, /Tickets payés: \*\*4\*\*/);
-  assert.match(interaction.response.content, /Total reçu: \*\*1 000 GG\*\*/);
+  assert.match(interaction.response.content, /(?:Tickets payés|Paid tickets): \*\*4\*\*/);
+  assert.match(interaction.response.content, /(?:Total reçu|Total received): \*\*1 000 GG\*\*/);
 });
 
 test('plusieurs catégories de commandes terminées sont remplies successivement et reconnues', async () => {

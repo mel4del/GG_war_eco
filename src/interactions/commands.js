@@ -102,7 +102,7 @@ function extractResourcesFromSummaryText(content) {
 
 function extractArticlesFromSummaryText(content) {
   const articles = {};
-  const blockMatch = String(content || '').match(/\*\*Achat r\u00e9alis\u00e9:\*\*([\s\S]*?)(?:\*\*Paiement fourni:\*\*|$)/i);
+  const blockMatch = String(content || '').match(/\*\*(?:Achat r\u00e9alis\u00e9|Purchased items):\*\*([\s\S]*?)(?:\*\*(?:Paiement fourni|Payment provided):\*\*|$)/i);
   if (!blockMatch) return articles;
   for (const line of blockMatch[1].split('\n')) {
     const match = line.match(/•\s+(.+?)\s+x(\d+)/);
@@ -127,9 +127,9 @@ function parseSummaryMessage(content, fallbackTimestamp) {
   const providedSum = parseNumber(totalMatch ? totalMatch[1] : '0');
   const ticketRaw = ticketMatch ? ticketMatch[1] : '';
   const ticketNumber = ticketRaw ? Number.parseInt(ticketRaw, 10) : null;
-  const payerUsername = clientMatch ? clientMatch[1].trim() : 'Inconnu';
+  const payerUsername = clientMatch ? clientMatch[1].trim() : 'Unknown';
 
-  const paymentBlockMatch = text.match(/\*\*Paiement fourni:\*\*([\s\S]*?)\*\*Total:\*\*/i);
+  const paymentBlockMatch = text.match(/\*\*(?:Paiement fourni|Payment provided):\*\*([\s\S]*?)\*\*Total:\*\*/i);
   const paymentBlock = paymentBlockMatch ? paymentBlockMatch[1] : '';
 
   return {
@@ -173,7 +173,7 @@ async function readSummaryCategoryTickets(guild) {
       const summaryMessage = messages.find(
         msg => msg.author?.id === guild.client.user.id
           && typeof msg.content === 'string'
-          && msg.content.includes('📋 **Résumé de transaction**')
+          && (msg.content.includes('📋 **Résumé de transaction**') || msg.content.includes('📋 **Transaction Summary**'))
       );
 
       if (!summaryMessage) continue;
@@ -223,7 +223,7 @@ function getDisabledSaleCategories(guildId) {
  * @returns {string} Format lisible
  */
 function formatBlockedList(blocked) {
-  if (blocked.size === 0) return 'Aucune ressource bloquée';
+  if (blocked.size === 0) return 'No blocked resource';
   return Array.from(blocked).map(r => `\`${r}\``).join(', ');
 }
 
@@ -244,7 +244,7 @@ async function refreshWarEcoMenu(guild) {
       await menu.renderMenu(channel);
     }
   } catch (e) {
-    console.error('[categories] Erreur actualisation du menu War Eco:', e);
+    console.error('[categories] Error updating War Eco menu:', e);
   }
 }
 
@@ -254,26 +254,26 @@ module.exports = (client) => {
 
   const blockResourceCommand = new SlashCommandBuilder()
     .setName('blocker_ressource')
-    .setDescription('Bloquer ou débloquer une ressource (vendeurs seulement)')
+    .setDescription('Block or unblock a resource (sellers only)')
     .addStringOption(option =>
       option
         .setName('action')
-        .setDescription('Bloquer ou débloquer?')
+        .setDescription('Block or unblock?')
         .setRequired(true)
         .addChoices(
-          { name: 'Bloquer', value: 'block' },
-          { name: 'Débloquer', value: 'unblock' },
-          { name: 'Voir l\'état', value: 'list' }
+          { name: 'Block', value: 'block' },
+          { name: 'Unblock', value: 'unblock' },
+          { name: 'View status', value: 'list' }
         )
     )
     .addStringOption(option =>
       option
         .setName('ressource')
-        .setDescription('Ressource à bloquer/débloquer')
+        .setDescription('Resource to block/unblock')
         .setRequired(false)
         .addChoices(
-          { name: 'Composants', value: 'composants' },
-          { name: 'Souffre', value: 'souffre' },
+          { name: 'Components', value: 'composants' },
+          { name: 'Sulfur', value: 'souffre' },
           { name: 'PCmat', value: 'pcmat' },
           { name: 'Rare metal', value: 'rare_metal' },
 
@@ -284,26 +284,26 @@ module.exports = (client) => {
 
   const warEcoReportCommand = new SlashCommandBuilder()
     .setName('war_eco_recu')
-    .setDescription('Afficher le total recu pendant la war eco (tickets payes)');
+    .setDescription('Show total received during War Eco (paid tickets)');
 
   const saleCategoryCommand = new SlashCommandBuilder()
     .setName('categorie_vente')
-    .setDescription('Ajouter/enlever une categorie de vente (vendeurs seulement)')
+    .setDescription('Add/remove a sale category (sellers only)')
     .addStringOption(option =>
       option
         .setName('action')
-        .setDescription('Action a effectuer')
+        .setDescription('Action to perform')
         .setRequired(true)
         .addChoices(
-          { name: 'Ajouter', value: 'add' },
-          { name: 'Enlever', value: 'remove' },
-          { name: 'Voir l\'etat', value: 'list' }
+          { name: 'Add', value: 'add' },
+          { name: 'Remove', value: 'remove' },
+          { name: 'View status', value: 'list' }
         )
     )
     .addStringOption(option =>
       option
         .setName('categorie')
-        .setDescription('Categorie tank/ship/plane/wagon/structure')
+        .setDescription('Category tank/ship/plane/wagon/structure')
         .setRequired(false)
         .addChoices(
           { name: 'tank', value: 'tank' },
@@ -316,22 +316,22 @@ module.exports = (client) => {
 
   const warEcoCommand = new SlashCommandBuilder()
     .setName('war_eco')
-    .setDescription('Ajouter ou supprimer une War Eco du menu (vendeurs seulement)')
+    .setDescription('Add or remove a War Eco from menu (sellers only)')
     .addStringOption(option =>
       option
         .setName('action')
-        .setDescription('Action a effectuer')
+        .setDescription('Action to perform')
         .setRequired(true)
         .addChoices(
-          { name: 'Ajouter', value: 'add' },
-          { name: 'Supprimer', value: 'remove' },
-          { name: 'Voir l\'etat', value: 'list' }
+          { name: 'Add', value: 'add' },
+          { name: 'Remove', value: 'remove' },
+          { name: 'View status', value: 'list' }
         )
     )
     .addStringOption(option =>
       option
         .setName('war_eco')
-        .setDescription('War Eco a afficher ou supprimer')
+        .setDescription('War Eco to display or remove')
         .setRequired(false)
         .addChoices(
           { name: 'Tank', value: 'tank' },
@@ -344,52 +344,52 @@ module.exports = (client) => {
 
   const priceCommand = new SlashCommandBuilder()
     .setName('prix')
-    .setDescription('Consulter ou modifier les prix des articles (vendeurs seulement)')
+    .setDescription('View or edit item prices (sellers only)')
     .addStringOption(option =>
       option
         .setName('action')
-        .setDescription('Action a effectuer')
+        .setDescription('Action to perform')
         .setRequired(true)
         .addChoices(
-          { name: 'Modifier un prix', value: 'set' },
-          { name: 'Voir tous les prix', value: 'list' }
+          { name: 'Edit a price', value: 'set' },
+          { name: 'View all prices', value: 'list' }
         )
     )
     .addStringOption(option =>
       option
         .setName('article')
-        .setDescription('Article dont le prix doit être modifié')
+        .setDescription('Item whose price should be modified')
         .setRequired(false)
         .setAutocomplete(true)
     )
     .addStringOption(option =>
       option
         .setName('montant')
-        .setDescription('Exemple : 2000 comp + 40 rare metal')
+        .setDescription('Example: 2000 comp + 40 rare metal')
         .setMaxLength(100)
         .setRequired(false)
     );
 
   const warEcoConfigCommand = new SlashCommandBuilder()
     .setName('war_eco_config')
-    .setDescription('Configurer les paramètres War Eco (administrateurs seulement)')
+    .setDescription('Configure War Eco settings (administrators only)')
     .addStringOption(option =>
       option
         .setName('action')
-        .setDescription('Action a effectuer')
+        .setDescription('Action to perform')
         .setRequired(true)
         .addChoices(
-          { name: 'Voir la config', value: 'view' },
-          { name: 'Modifier limite véhicules', value: 'set_max_vehicles' },
-          { name: 'Modifier prix max paiement spécial', value: 'set_max_special_price' },
-          { name: 'Modifier nombre validateurs', value: 'set_max_validators' },
-          { name: 'Modifier nombre de slots parking', value: 'set_max_parking_slots' }
+          { name: 'View config', value: 'view' },
+          { name: 'Modify item limit', value: 'set_max_vehicles' },
+          { name: 'Modify max special payment price', value: 'set_max_special_price' },
+          { name: 'Modify max validators', value: 'set_max_validators' },
+          { name: 'Modify parking slots', value: 'set_max_parking_slots' }
         )
     )
     .addIntegerOption(option =>
       option
         .setName('valeur')
-        .setDescription('Nouvelle valeur')
+        .setDescription('New value')
         .setMinValue(1)
         .setMaxValue(100)
         .setRequired(false)
@@ -462,7 +462,7 @@ module.exports = (client) => {
 
       if (!isSeller) {
         return await interaction.editReply({
-          content: '❌ Seul le rôle vendeur peut utiliser cette commande.',
+          content: '❌ Only the seller role can use this command.',
         });
       }
 
@@ -473,39 +473,39 @@ module.exports = (client) => {
 
       if (action === 'list') {
         return await interaction.editReply({
-          content: `📋 **Ressources bloquées sur ce serveur:**\n${formatBlockedList(blocked)}`,
+          content: `📋 **Blocked resources on this server:**\n${formatBlockedList(blocked)}`,
         });
       }
 
       if (!resource) {
         return await interaction.editReply({
-          content: '❌ Veuillez spécifier une ressource pour bloquer/débloquer.',
+          content: '❌ Please specify a resource to block/unblock.',
         });
       }
 
       if (action === 'block') {
         if (blocked.has(resource)) {
           return await interaction.editReply({
-            content: `⚠️ La ressource \`${resource}\` est déjà bloquée.`,
+            content: `⚠️ Resource \`${resource}\` is already blocked.`,
           });
         }
         blocked.add(resource);
         blockedResources.set(guildId, blocked);
         return await interaction.editReply({
-          content: `✅ Ressource \`${resource}\` bloquée avec succès.\n\n📋 Ressources bloquées: ${formatBlockedList(blocked)}`,
+          content: `✅ Resource \`${resource}\` blocked successfully.\n\n📋 Blocked resources: ${formatBlockedList(blocked)}`,
         });
       }
 
       if (action === 'unblock') {
         if (!blocked.has(resource)) {
           return await interaction.editReply({
-            content: `⚠️ La ressource \`${resource}\` n'est pas bloquée.`,
+            content: `⚠️ Resource \`${resource}\` is not blocked.`,
           });
         }
         blocked.delete(resource);
         blockedResources.set(guildId, blocked);
         return await interaction.editReply({
-          content: `✅ Ressource \`${resource}\` débloquée avec succès.\n\n📋 Ressources bloquées: ${formatBlockedList(blocked)}`,
+          content: `✅ Resource \`${resource}\` unblocked successfully.\n\n📋 Blocked resources: ${formatBlockedList(blocked)}`,
         });
       }
     }
@@ -516,7 +516,7 @@ module.exports = (client) => {
 
       if (!isSellerMember(member)) {
         return await interaction.editReply({
-          content: '❌ Seul le rôle vendeur peut utiliser cette commande.',
+          content: '❌ Only the seller role can use this command.',
         });
       }
 
@@ -527,26 +527,26 @@ module.exports = (client) => {
 
       if (action === 'list') {
         return await interaction.editReply({
-          content: `📋 **Etat des categories de vente:**\n${formatSaleCategoryStatus(disabled)}\n\n💡 ✅ = active, ❌ = desactivee`,
+          content: `📋 **Sale category status:**\n${formatSaleCategoryStatus(disabled)}\n\n💡 ✅ = active, ❌ = disabled`,
         });
       }
 
       if (!category) {
         return await interaction.editReply({
-          content: '❌ Veuillez specifier une categorie (tank/ship/plane/wagon/structure).',
+          content: '❌ Please specify a category (tank/ship/plane/wagon/structure).',
         });
       }
 
       if (!ALL_SALE_CATEGORIES.includes(category)) {
         return await interaction.editReply({
-          content: `❌ Categorie invalide: \`${category}\`.`,
+          content: `❌ Invalid category: \`${category}\`.`,
         });
       }
 
       if (action === 'remove') {
         if (disabled.has(category)) {
           return await interaction.editReply({
-            content: `⚠️ La categorie \`${category}\` est deja enlevee.`,
+            content: `⚠️ Category \`${category}\` is already removed.`,
           });
         }
         disabled.add(category);
@@ -554,19 +554,19 @@ module.exports = (client) => {
         if (!await saveDisabledCategories()) {
           disabled.delete(category);
           return await interaction.editReply({
-            content: '❌ Impossible de sauvegarder cet état. La catégorie n’a pas été modifiée durablement.'
+            content: '❌ Could not save this state. Category was not permanently modified.'
           });
         }
         await refreshWarEcoMenu(interaction.guild);
         return await interaction.editReply({
-          content: `✅ Categorie \`${category}\` enlevee de la vente.\n\n📋 Etat actuel:\n${formatSaleCategoryStatus(disabled)}`,
+          content: `✅ Category \`${category}\` removed from sale.\n\n📋 Current status:\n${formatSaleCategoryStatus(disabled)}`,
         });
       }
 
       if (action === 'add') {
         if (!disabled.has(category)) {
           return await interaction.editReply({
-            content: `⚠️ La categorie \`${category}\` est deja active.`,
+            content: `⚠️ Category \`${category}\` is already active.`,
           });
         }
         disabled.delete(category);
@@ -574,12 +574,12 @@ module.exports = (client) => {
         if (!await saveDisabledCategories()) {
           disabled.add(category);
           return await interaction.editReply({
-            content: '❌ Impossible de sauvegarder cet état. La catégorie n’a pas été modifiée durablement.'
+            content: '❌ Could not save this state. Category was not permanently modified.'
           });
         }
         await refreshWarEcoMenu(interaction.guild);
         return await interaction.editReply({
-          content: `✅ Categorie \`${category}\` ajoutee a la vente.\n\n📋 Etat actuel:\n${formatSaleCategoryStatus(disabled)}`,
+          content: `✅ Category \`${category}\` added to sale.\n\n📋 Current status:\n${formatSaleCategoryStatus(disabled)}`,
         });
       }
     }
@@ -589,7 +589,7 @@ module.exports = (client) => {
 
       if (!isSellerMember(interaction.member)) {
         return await interaction.editReply({
-          content: '❌ Seul le rôle vendeur peut utiliser cette commande.'
+          content: '❌ Only the seller role can use this command.'
         });
       }
 
@@ -597,10 +597,10 @@ module.exports = (client) => {
       const article = interaction.options.getString('article');
 
       if (action === 'list') {
-        const pages = ['💰 **Prix actuels des articles**'];
+        const pages = ['💰 **Current item prices**'];
         for (const id of Object.keys(ARTICLES_DB)) {
-          const line = `• **${ARTICLES_DB[id].label}** : ${formatArticlePrice(getArticlePrice(id))}`;
-          if (pages[pages.length - 1].length + line.length + 1 > 1900) pages.push('💰 **Prix actuels (suite)**');
+          const line = `• **${ARTICLES_DB[id].label}**: ${formatArticlePrice(getArticlePrice(id))}`;
+          if (pages[pages.length - 1].length + line.length + 1 > 1900) pages.push('💰 **Current prices (continued)**');
           pages[pages.length - 1] += `\n${line}`;
         }
         await interaction.editReply({ content: pages[0] });
@@ -612,32 +612,32 @@ module.exports = (client) => {
 
       if (action !== 'set' || !article) {
         return await interaction.editReply({
-          content: '❌ Pour modifier un prix, veuillez choisir un article et utiliser l’action `Modifier un prix`.'
+          content: '❌ To edit a price, please choose an item and use the `Edit a price` action.'
         });
       }
 
       const amount = interaction.options.getString('montant');
       if (!parseArticlePrice(amount)) {
         return await interaction.editReply({
-          content: '❌ Prix invalide. Exemple : `2000 comp + 40 rare metal` ou `500 GG coins`.'
+          content: '❌ Invalid price. Example: `2000 comp + 40 rare metal` or `500 GG coins`.'
         });
       }
 
       if (!Object.prototype.hasOwnProperty.call(ARTICLES_DB, article)) {
         return await interaction.editReply({
-          content: '❌ Article invalide.'
+          content: '❌ Invalid item.'
         });
       }
 
       const previousPrice = getArticlePrice(article);
       if (!setArticlePrice(article, amount)) {
         return await interaction.editReply({
-          content: '❌ Impossible de sauvegarder ce prix. Le prix précédent a été conservé.'
+          content: '❌ Could not save this price. The previous price was kept.'
         });
       }
 
       return await interaction.editReply({
-        content: `✅ Prix mis à jour pour **${ARTICLES_DB[article].label}** :\n${formatArticlePrice(previousPrice)} → **${formatArticlePrice(getArticlePrice(article))}**.`
+        content: `✅ Price updated for **${ARTICLES_DB[article].label}**:\n${formatArticlePrice(previousPrice)} → **${formatArticlePrice(getArticlePrice(article))}**.`
       });
     }
 
@@ -647,7 +647,7 @@ module.exports = (client) => {
 
       if (!isSellerMember(member)) {
         return await interaction.editReply({
-          content: '❌ Seul le rôle vendeur peut utiliser cette commande.'
+          content: '❌ Only the seller role can use this command.'
         });
       }
 
@@ -658,25 +658,25 @@ module.exports = (client) => {
 
       if (action === 'list') {
         return await interaction.editReply({
-          content: `📋 **Etat des War Eco dans le menu:**\n${formatSaleCategoryStatus(disabled)}\n\n💡 ✅ = bouton affiche, ❌ = bouton masque`
+          content: `📋 **War Eco status in menu:**\n${formatSaleCategoryStatus(disabled)}\n\n💡 ✅ = button shown, ❌ = button hidden`
         });
       }
 
       if (!category || !ALL_SALE_CATEGORIES.includes(category)) {
         return await interaction.editReply({
-          content: '❌ Veuillez choisir une War Eco valide (tank/ship/plane/wagon/structure).'
+          content: '❌ Please choose a valid War Eco (tank/ship/plane/wagon/structure).'
         });
       }
 
       const isDisabled = disabled.has(category);
       if (action === 'remove' && isDisabled) {
         return await interaction.editReply({
-          content: `⚠️ La War Eco \`${category}\` est déjà supprimée du menu.`
+          content: `⚠️ War Eco \`${category}\` is already removed from menu.`
         });
       }
       if (action === 'add' && !isDisabled) {
         return await interaction.editReply({
-          content: `⚠️ La War Eco \`${category}\` est déjà affichée dans le menu.`
+          content: `⚠️ War Eco \`${category}\` is already shown in menu.`
         });
       }
 
@@ -688,13 +688,13 @@ module.exports = (client) => {
         if (action === 'remove') disabled.delete(category);
         if (action === 'add') disabled.add(category);
         return await interaction.editReply({
-          content: '❌ Impossible de sauvegarder cet état. La War Eco n’a pas été modifiée durablement.'
+          content: '❌ Could not save this state. War Eco was not permanently modified.'
         });
       }
 
       await refreshWarEcoMenu(interaction.guild);
       return await interaction.editReply({
-        content: `✅ War Eco \`${category}\` ${action === 'remove' ? 'supprimée du' : 'ajoutée au'} menu.\n\n📋 **Etat actuel:**\n${formatSaleCategoryStatus(disabled)}`
+        content: `✅ War Eco \`${category}\` ${action === 'remove' ? 'removed from' : 'added to'} menu.\n\n📋 **Current status:**\n${formatSaleCategoryStatus(disabled)}`
       });
     }
 
@@ -705,7 +705,7 @@ module.exports = (client) => {
       // Vérifier que c'est un administrateur
       if (!member.permissions.has('ADMINISTRATOR') && !member.permissions.has('ManageGuild')) {
         return await interaction.editReply({
-          content: '❌ Seul les administrateurs peuvent utiliser cette commande.',
+          content: '❌ Only administrators can use this command.',
         });
       }
 
@@ -715,36 +715,36 @@ module.exports = (client) => {
       if (action === 'view') {
         const config = getConfig();
         return await interaction.editReply({
-          content: `⚙️ **Configuration War Eco actuelle:**\n\n` +
-            `📦 Max véhicules par commande: **${config.limits.max_vehicles_per_order}**\n` +
-            `💰 Prix max paiement spécial: **${formatNumber(config.limits.max_special_price)}** GG\n` +
-            `✅ Nombre max validateurs: **${config.limits.max_payment_validators}**\n` +
-            `🅿️ Nombre de slots parking: **${config.parking.max_slots}**\n` +
-            `🔒 Paiement spécial autorisé: **${config.payment.allow_special_payment ? 'OUI' : 'NON'}**\n` +
-            `🔄 Prévention doublons paiement: **TOUJOURS ACTIVE**`
+          content: `⚙️ **Current War Eco Configuration:**\n\n` +
+            `📦 Max items per order: **${config.limits.max_vehicles_per_order}**\n` +
+            `💰 Max special payment price: **${formatNumber(config.limits.max_special_price)}** GG\n` +
+            `✅ Max payment validators: **${config.limits.max_payment_validators}**\n` +
+            `🅿️ Parking slots: **${config.parking.max_slots}**\n` +
+            `🔒 Special payment allowed: **${config.payment.allow_special_payment ? 'YES' : 'NO'}**\n` +
+            `🔄 Payment duplicate prevention: **ALWAYS ACTIVE**`
         });
       }
 
       if (!value || value < 1) {
         return await interaction.editReply({
-          content: '❌ Veuillez indiquer une valeur valide supérieure à 0.'
+          content: '❌ Please provide a valid value greater than 0.'
         });
       }
 
       if (action === 'set_max_vehicles') {
         if (value > 100) {
           return await interaction.editReply({
-            content: '❌ Le nombre de véhicules ne peut pas dépasser 100.'
+            content: '❌ Number of items cannot exceed 100.'
           });
         }
         const success = await updateConfig('limits.max_vehicles_per_order', value);
         if (!success) {
           return await interaction.editReply({
-            content: '❌ Impossible de sauvegarder la configuration.'
+            content: '❌ Could not save configuration.'
           });
         }
         return await interaction.editReply({
-          content: `✅ Limite de véhicules mise à jour: **${value}**`
+          content: `✅ Item limit updated: **${value}**`
         });
       }
 
@@ -752,45 +752,45 @@ module.exports = (client) => {
         const success = await updateConfig('limits.max_special_price', value);
         if (!success) {
           return await interaction.editReply({
-            content: '❌ Impossible de sauvegarder la configuration.'
+            content: '❌ Could not save configuration.'
           });
         }
         return await interaction.editReply({
-          content: `✅ Prix max paiement spécial mis à jour: **${formatNumber(value)}** GG`
+          content: `✅ Max special payment price updated: **${formatNumber(value)}** GG`
         });
       }
 
       if (action === 'set_max_validators') {
         if (value > 10) {
           return await interaction.editReply({
-            content: '❌ Le nombre de validateurs ne peut pas dépasser 10.'
+            content: '❌ Number of validators cannot exceed 10.'
           });
         }
         const success = await updateConfig('limits.max_payment_validators', value);
         if (!success) {
           return await interaction.editReply({
-            content: '❌ Impossible de sauvegarder la configuration.'
+            content: '❌ Could not save configuration.'
           });
         }
         return await interaction.editReply({
-          content: `✅ Nombre de validateurs mis à jour: **${value}**`
+          content: `✅ Number of validators updated: **${value}**`
         });
       }
 
       if (action === 'set_max_parking_slots') {
         if (value > 1000) {
           return await interaction.editReply({
-            content: '❌ Le nombre de slots ne peut pas dépasser 1000.'
+            content: '❌ Number of slots cannot exceed 1000.'
           });
         }
         const success = await updateConfig('parking.max_slots', value);
         if (!success) {
           return await interaction.editReply({
-            content: '❌ Impossible de sauvegarder la configuration.'
+            content: '❌ Could not save configuration.'
           });
         }
         return await interaction.editReply({
-          content: `✅ Nombre de slots parking mis à jour: **${value}**`
+          content: `✅ Parking slots updated: **${value}**`
         });
       }
     }
@@ -800,7 +800,7 @@ module.exports = (client) => {
       const member = interaction.member;
       if (!isSellerMember(member)) {
         return await interaction.editReply({
-          content: '❌ Seul le rôle vendeur peut utiliser cette commande.',
+          content: '❌ Only the seller role can use this command.',
         });
       }
 
@@ -809,7 +809,7 @@ module.exports = (client) => {
 
       if (guildPaid.length === 0) {
         return await interaction.editReply({
-          content: '📊 Aucun ticket payé enregistré pour le moment.',
+          content: '📊 No paid ticket recorded yet.',
         });
       }
 
@@ -854,20 +854,20 @@ module.exports = (client) => {
         .slice(-1)[0];
 
       const periodTxt = (firstAt && lastAt)
-        ? `Du ${new Date(firstAt).toLocaleString('fr-FR')} au ${new Date(lastAt).toLocaleString('fr-FR')}`
-        : 'Période non disponible';
+        ? `From ${new Date(firstAt).toLocaleString('en-US')} to ${new Date(lastAt).toLocaleString('en-US')}`
+        : 'Period not available';
 
       const contentLines = [
-        '📊 **Bilan War Eco (tickets payés)**',
+        '📊 **War Eco Report (paid tickets)**',
         '',
-        `🎫 Tickets payés: **${formatNumber(paidCount)}**`,
-        `💰 Total reçu: **${formatNumber(totalProvided)} GG**`,
-        `🧾 Total attendu: **${formatNumber(totalRequired)} GG**`,
-        `➕ Écart global: **${delta >= 0 ? '+' : ''}${formatNumber(delta)} GG**`,
+        `🎫 Paid tickets: **${formatNumber(paidCount)}**`,
+        `💰 Total received: **${formatNumber(totalProvided)} GG**`,
+        `🧾 Total expected: **${formatNumber(totalRequired)} GG**`,
+        `➕ Overall difference: **${delta >= 0 ? '+' : ''}${formatNumber(delta)} GG**`,
         '',
-        '📦 **Ressources reçues**',
-        `• Composants: **${formatNumber(resourceTotals.composants)}**`,
-        `• Souffre: **${formatNumber(resourceTotals.souffre)}**`,
+        '📦 **Resources received**',
+        `• Components: **${formatNumber(resourceTotals.composants)}**`,
+        `• Sulfur: **${formatNumber(resourceTotals.souffre)}**`,
         `• PCmat: **${formatNumber(resourceTotals.pcmat)}**`,
         `• Rmat: **${formatNumber(resourceTotals.rmat)}**`,
         `• Hemat: **${formatNumber(resourceTotals.hemat)}**`,
@@ -880,7 +880,7 @@ module.exports = (client) => {
 
       if (articleEntries.length > 0) {
         contentLines.push('');
-        contentLines.push('🛒 **Articles vendus**');
+        contentLines.push('🛒 **Items sold**');
         for (const [article, qty] of articleEntries) {
           contentLines.push(`• ${article}: **${formatNumber(qty)}**`);
         }

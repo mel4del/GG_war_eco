@@ -31,8 +31,8 @@ const buildMenuOptions = (guildId) => {
 
   return {
     content: activeCategories.length
-      ? `${MENU_MARKER}\n🎫 **Choisis une catégorie pour passer commande :**`
-      : `${MENU_MARKER}\n🎫 **Aucune catégorie War Eco n'est actuellement disponible.**`,
+      ? `${MENU_MARKER}\n🎫 **Choose a category to place an order:**`
+      : `${MENU_MARKER}\n🎫 **No War Eco category is currently available.**`,
     components
   };
 };
@@ -44,6 +44,7 @@ const findMenuMessage = async (channel) => {
     && typeof message.content === "string"
     && (message.content.includes(MENU_MARKER)
       || message.content.includes(LEGACY_MENU_MARKER)
+      || message.content.includes("Choose a category to place an order")
       || message.content.includes("Choisis une catégorie pour passer commande"))
   );
 };

@@ -38,7 +38,7 @@ async function renderArticleCatalog(articles) {
       <rect x="30" y="${top}" width="1140" height="140" rx="4" fill="${index % 2 ? '#12336b' : '#173b77'}"/>
       ${textLines(article.label, 260, top + 50, 25, 'name')}
       ${textLines(article.price, 735, top + 50, 28, 'price')}
-      ${missing.length ? `<text x="260" y="${top + 125}" class="missing">Image manquante : ${escapeXml(missing.join(', '))}</text>` : ''}
+      ${missing.length ? `<text x="260" y="${top + 125}" class="missing">Missing image: ${escapeXml(missing.join(', '))}</text>` : ''}
     `;
   }).join('');
   const partCellWidth = 1140 / Math.max(partArticles.length, 1);
@@ -72,9 +72,9 @@ async function renderArticleCatalog(articles) {
     <rect width="100%" height="100%" fill="#0d2451"/>
     <rect x="3" y="3" width="${WIDTH - 6}" height="${height - 6}" fill="none" stroke="#ffc629" stroke-width="6"/>
     <text x="45" y="46" class="eyebrow">GG · WAR ECO</text>
-    <text x="45" y="102" class="title">CATALOGUE DES ARTICLES</text>
-    <text x="260" y="146" class="heading">ARTICLE</text>
-    <text x="735" y="146" class="heading">PRIX</text>
+    <text x="45" y="102" class="title">ITEM CATALOG</text>
+    <text x="260" y="146" class="heading">ITEM</text>
+    <text x="735" y="146" class="heading">PRICE</text>
     ${rows}
     ${partsSection}
   </svg>`;

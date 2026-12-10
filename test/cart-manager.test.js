@@ -34,5 +34,5 @@ test('configured part and engine prices are included in the cart total', async (
 
   assert.match(summary, /\*\*Small part\*\* x2/);
   assert.match(summary, /\*\*Small engine\*\* x3/);
-  assert.match(summary, /Total : 8 000 comp \+ 40 rare metal \+ 4 000 sulfur/);
+  assert.match(summary, /Total\s*: 8 000 comp \+ 40 rare metal \+ 4 000 sulfur/);
 });

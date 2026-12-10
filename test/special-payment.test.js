@@ -7,7 +7,7 @@ const handleButtons = require('../src/interactions/buttons');
 const CartManager = require('../src/managers/CartManager');
 
 async function setup(t, channelId) {
-  t.mock.method(CartManager.prototype, 'getCart', async () => [{ article: 'Chasseur', quantity: 1 }]);
+  t.mock.method(CartManager.prototype, 'getCart', async () => [{ article: 'Chasseur avec part', quantity: 1 }]);
   const messages = [];
   const guild = {
     members: {
@@ -75,14 +75,14 @@ async function setup(t, channelId) {
 test('la proposition attend une validation privée du vendeur', async (t) => {
   const { interact, messages, seller, buyer } = await setup(t, 'special-accept');
   const proposal = messages[1];
-  assert.match(proposal.content, /En attente de validation/);
+  assert.match(proposal.content, /(?:En attente de validation|Awaiting)/i);
   assert.deepEqual(proposal.components[0].toJSON().components.map(button => button.custom_id), ['review_special_payment', 'cancel_special_payment']);
   const duplicate = await interact('modal', 'special_payment_modal');
-  assert.match(duplicate.response.content, /déjà en attente/);
+  assert.match(duplicate.response.content, /(?:déjà en attente|already awaiting)/i);
   assert.equal(messages.length, 2);
 
   const unauthorized = await interact('button', 'review_special_payment', { member: buyer, message: proposal });
-  assert.match(unauthorized.response.content, /Seul un vendeur/);
+  assert.match(unauthorized.response.content, /(?:Seul un vendeur|Only a seller)/i);
   const review = await interact('button', 'review_special_payment', { member: seller, message: proposal });
   assert.equal(review.response.flags, MessageFlags.Ephemeral);
   const buttons = review.response.components[0].toJSON().components;
@@ -90,18 +90,18 @@ test('la proposition attend une validation privée du vendeur', async (t) => {
     `accept_special_payment_${proposal.id}`, `refuse_special_payment_${proposal.id}`
   ]);
   const forged = await interact('button', buttons[0].custom_id, { member: buyer });
-  assert.match(forged.response.content, /Seul un vendeur/);
+  assert.match(forged.response.content, /(?:Seul un vendeur|Only a seller)/i);
 
   const accepted = await interact('button', buttons[0].custom_id, { member: seller });
-  assert.match(accepted.response.content, /accepté/);
-  assert.match(proposal.content, /accepté/);
-  assert.doesNotMatch(proposal.content, /En attente/);
+  assert.match(accepted.response.content, /(?:accepté|accepted)/i);
+  assert.match(proposal.content, /(?:accepté|accepted)/i);
+  assert.doesNotMatch(proposal.content, /(?:En attente|Awaiting)/i);
   assert.deepEqual(proposal.components, []);
-  assert.match(messages[2].content, /Demande de confirmation de paiement/);
+  assert.match(messages[2].content, /(?:Demande de confirmation de paiement|Payment confirmation request)/i);
   const stale = await interact('button', buttons[0].custom_id, { member: seller });
-  assert.match(stale.response.content, /plus en attente/);
+  assert.match(stale.response.content, /(?:plus en attente|no longer pending)/i);
   const legacy = await interact('button', 'accept_special_payment', { member: seller });
-  assert.match(legacy.response.content, /plus en attente/);
+  assert.match(legacy.response.content, /(?:plus en attente|no longer pending)/i);
   assert.equal(messages.length, 3);
 });
 
@@ -111,22 +111,22 @@ test('un refus ou une annulation empêche une ancienne validation', async (t) =>
   const review = await interact('button', 'review_special_payment', { member: seller, message: first });
   const [accept, refuse] = review.response.components[0].toJSON().components;
   await interact('button', refuse.custom_id, { member: seller });
-  assert.match(first.content, /refusé/);
+  assert.match(first.content, /(?:refusé|refused)/i);
   const stale = await interact('button', accept.custom_id, { member: seller });
-  assert.match(stale.response.content, /plus en attente/);
+  assert.match(stale.response.content, /(?:plus en attente|no longer pending)/i);
 
   await interact('modal', 'special_payment_modal');
   const second = messages[2];
   const oldReview = await interact('button', 'review_special_payment', { member: seller, message: first });
-  assert.match(oldReview.response.content, /Aucun paiement spécial/);
+  assert.match(oldReview.response.content, /(?:Aucun paiement spécial|No special payment)/i);
   const secondReview = await interact('button', 'review_special_payment', { member: seller, message: second });
   const secondAccept = secondReview.response.components[0].toJSON().components[0].custom_id;
   await interact('button', 'cancel_special_payment', { message: second });
-  assert.match(second.content, /annulé/);
+  assert.match(second.content, /(?:annulé|cancelled)/i);
   const afterCancel = await interact('button', secondAccept, { member: seller });
-  assert.match(afterCancel.response.content, /plus en attente/);
+  assert.match(afterCancel.response.content, /(?:plus en attente|no longer pending)/i);
   const noPending = await interact('button', 'review_special_payment', { member: seller, message: second });
-  assert.match(noPending.response.content, /Aucun paiement spécial/);
+  assert.match(noPending.response.content, /(?:Aucun paiement spécial|No special payment)/i);
 });
 
 test('un échec de la demande de réception laisse la proposition en attente', async (t) => {
@@ -137,10 +137,10 @@ test('un échec de la demande de réception laisse la proposition en attente', a
   const originalSend = channel.send;
   channel.send = async () => { throw new Error('envoi impossible'); };
   await assert.rejects(interact('button', accept, { member: seller }), /envoi impossible/);
-  assert.match(proposal.content, /En attente de validation/);
+  assert.match(proposal.content, /(?:En attente de validation|Awaiting)/i);
   channel.send = originalSend;
   await interact('button', accept, { member: seller });
-  assert.match(proposal.content, /accepté/);
+  assert.match(proposal.content, /(?:accepté|accepted)/i);
 });
 
 test('les confirmations simultanées, répétées ou après une erreur ne doublent pas la transaction', async (t) => {
@@ -201,7 +201,7 @@ test('les confirmations simultanées, répétées ou après une erreur ne double
   const first = interact('button', 'confirm_payment', { member: seller, message: receipt });
   await started;
   const concurrent = await interact('button', 'confirm_payment', { member: seller, message: receipt });
-  assert.match(concurrent.response.content, /déjà en cours/);
+  assert.match(concurrent.response.content, /(?:déjà en cours|already in progress)/i);
   releaseFetch();
   await first;
   assert.equal(apiCalls, 1);
@@ -218,12 +218,12 @@ test('les confirmations simultanées, répétées ou après une erreur ne double
 
   await interact('button', 'open_payment_modal');
   await interact('modal', 'special_payment_modal');
-  const nextProposal = messages.findLast(message => message.content?.includes('Paiement spécial proposé'));
+  const nextProposal = messages.findLast(message => message.content?.includes('Paiement spécial proposé') || message.content?.includes('Special payment proposed'));
   const nextReview = await interact('button', 'review_special_payment', { member: seller, message: nextProposal });
   await interact('button', nextReview.response.components[0].toJSON().components[0].custom_id, { member: seller });
-  const nextReceipt = messages.findLast(message => message.content?.includes('Demande de confirmation de paiement'));
+  const nextReceipt = messages.findLast(message => message.content?.includes('Demande de confirmation de paiement') || message.content?.includes('Payment confirmation request'));
   const duplicate = await interact('button', 'confirm_payment', { member: seller, message: nextReceipt });
-  assert.match(duplicate.response.content, /déjà été validé/);
+  assert.match(duplicate.response.content, /(?:déjà été validé|already been confirmed)/i);
   assert.equal(apiCalls, 1);
   assert.equal(messages.filter(isSummary).length, 1);
   assert.equal(edits.length, 1);
@@ -238,9 +238,9 @@ test('les confirmations simultanées, répétées ou après une erreur ne double
   });
   const failedReceipt = failing.messages[2];
   const failure = await failing.interact('button', 'confirm_payment', { member: failing.seller, message: failedReceipt });
-  assert.match(failure.response.content, /administrateur doit vérifier/);
+  assert.match(failure.response.content, /(?:administrateur doit vérifier|administrator must verify)/i);
   const retry = await failing.interact('button', 'confirm_payment', { member: failing.seller, message: failedReceipt });
-  assert.match(retry.response.content, /traitement doit être vérifié/);
+  assert.match(retry.response.content, /(?:traitement doit être vérifié|must be verified)/i);
   assert.equal(apiCalls, 2);
 
   const normal = await setup(t, '202');
@@ -249,7 +249,7 @@ test('les confirmations simultanées, répétées ou après une erreur ne double
   await normal.interact('button', 'cancel_special_payment', { message: normal.messages[1] });
   await normal.interact('select', 'select_payment_type', { values: ['normal'] });
   await normal.interact('button', 'send_to_vendor');
-  const normalReceipt = normal.messages.findLast(message => message.content?.includes('Demande de confirmation de paiement'));
+  const normalReceipt = normal.messages.findLast(message => message.content?.includes('Demande de confirmation de paiement') || message.content?.includes('Payment confirmation request'));
   globalThis.fetch.mock.mockImplementation(async () => {
     apiCalls++;
     return { ok: true, text: async () => JSON.stringify({ success: true }) };
@@ -257,9 +257,9 @@ test('les confirmations simultanées, répétées ou après une erreur ne double
   await normal.interact('button', 'confirm_payment', { member: normal.seller, message: normalReceipt });
   assert.equal(apiCalls, 3);
   assert.equal(normal.messages.filter(isSummary).length, 1);
-  assert.ok(normal.messages.some(message => /n'a pas pu être déplacé/.test(message.content || '')));
+  assert.ok(normal.messages.some(message => /n'a pas pu être déplacé|could not be moved/i.test(message.content || '')));
   const retryAfterMoveFailure = await normal.interact('button', 'confirm_payment', { member: normal.seller, message: normalReceipt });
-  assert.match(retryAfterMoveFailure.response.content, /plus active/);
+  assert.match(retryAfterMoveFailure.response.content, /(?:plus active|no longer active)/i);
   assert.equal(apiCalls, 3);
 
   const expired = await setup(t, '203');
@@ -268,7 +268,7 @@ test('les confirmations simultanées, répétées ou après une erreur ne double
   await expired.interact('button', 'cancel_special_payment', { message: expired.messages[1] });
   await expired.interact('select', 'select_payment_type', { values: ['normal'] });
   await expired.interact('button', 'send_to_vendor');
-  const expiredReceipt = expired.messages.findLast(message => message.content?.includes('Demande de confirmation de paiement'));
+  const expiredReceipt = expired.messages.findLast(message => message.content?.includes('Demande de confirmation de paiement') || message.content?.includes('Payment confirmation request'));
   await expired.interact('button', 'confirm_payment', {
     member: expired.seller,
     message: expiredReceipt,
@@ -282,10 +282,10 @@ test('les confirmations simultanées, répétées ou après une erreur ne double
   await early.interact('button', 'cancel_special_payment', { message: early.messages[1] });
   await early.interact('select', 'select_payment_type', { values: ['normal'] });
   await early.interact('button', 'send_to_vendor');
-  const earlyReceipt = early.messages.findLast(message => message.content?.includes('Demande de confirmation de paiement'));
+  const earlyReceipt = early.messages.findLast(message => message.content?.includes('Demande de confirmation de paiement') || message.content?.includes('Payment confirmation request'));
   paidLog = 'invalide';
   const earlyFailure = await early.interact('button', 'confirm_payment', { member: early.seller, message: earlyReceipt });
-  assert.match(earlyFailure.response.content, /Aucune transaction n'a été créée/);
+  assert.match(earlyFailure.response.content, /(?:Aucune transaction n'a été créée|No transaction was created)/i);
   assert.equal(apiCalls, 4);
   paidLog = '[]';
 
@@ -295,7 +295,7 @@ test('les confirmations simultanées, répétées ou après une erreur ne double
   await warned.interact('button', 'cancel_special_payment', { message: warned.messages[1] });
   await warned.interact('select', 'select_payment_type', { values: ['normal'] });
   await warned.interact('button', 'send_to_vendor');
-  const warnedReceipt = warned.messages.findLast(message => message.content?.includes('Demande de confirmation de paiement'));
+  const warnedReceipt = warned.messages.findLast(message => message.content?.includes('Demande de confirmation de paiement') || message.content?.includes('Payment confirmation request'));
   const warnings = [];
   t.mock.method(console, 'warn', (...args) => warnings.push(args.join(' ')));
   globalThis.fetch.mock.mockImplementation(async () => {
@@ -313,7 +313,7 @@ test('les confirmations simultanées, répétées ou après une erreur ne double
   await broken.interact('button', 'cancel_special_payment', { message: broken.messages[1] });
   await broken.interact('select', 'select_payment_type', { values: ['normal'] });
   await broken.interact('button', 'send_to_vendor');
-  const brokenReceipt = broken.messages.findLast(message => message.content?.includes('Demande de confirmation de paiement'));
+  const brokenReceipt = broken.messages.findLast(message => message.content?.includes('Demande de confirmation de paiement') || message.content?.includes('Payment confirmation request'));
   const logged = [];
   t.mock.method(console, 'error', (...args) => logged.push(args.map(String).join(' ')));
   globalThis.fetch.mock.mockImplementation(async () => {
@@ -321,7 +321,7 @@ test('les confirmations simultanées, répétées ou après une erreur ne double
     return { ok: true, text: async () => '<br />\n<b>Fatal error</b>: Unknown column receipt_name in api.php' };
   });
   const brokenResult = await broken.interact('button', 'confirm_payment', { member: broken.seller, message: brokenReceipt });
-  assert.match(brokenResult.response.content, /administrateur doit vérifier/);
+  assert.match(brokenResult.response.content, /(?:administrateur doit vérifier|administrator must verify)/i);
   assert.ok(logged.some(line => /Fatal error : Unknown column receipt_name/.test(line)));
   assert.equal(broken.messages.filter(isSummary).length, 0);
 });

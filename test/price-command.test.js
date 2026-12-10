@@ -21,8 +21,8 @@ test('/prix modifie le champ price, les calculs et les prix persistés', async (
     if (failWrite) throw new Error('test sauvegarde');
     saved = data;
   });
-  const previous = catalog.ARTICLES_DB.Chasseur.price;
-  t.after(() => { catalog.ARTICLES_DB.Chasseur.price = previous; });
+  const previous = catalog.ARTICLES_DB['Chasseur avec part'].price;
+  t.after(() => { catalog.ARTICLES_DB['Chasseur avec part'].price = previous; });
 
   let handler;
   const client = {
@@ -50,20 +50,20 @@ test('/prix modifie le champ price, les calculs et les prix persistés', async (
     return replies;
   };
 
-  const changed = await invoke('set', 'Chasseur', '  3000 comp + 50 rare metal  ');
-  assert.match(changed[0].content, /2000 comp \+ 40 rare metal → \*\*3000 comp \+ 50 rare metal/);
-  assert.equal(catalog.ARTICLES_DB.Chasseur.price, '3000 comp + 50 rare metal');
-  assert.deepEqual(JSON.parse(saved), { Chasseur: '3000 comp + 50 rare metal' });
-  assert.deepEqual(catalog.getArticlePriceBreakdown('Chasseur'), {
+  const changed = await invoke('set', 'Chasseur avec part', '  3000 comp + 50 rare metal  ');
+  assert.match(changed[0].content, /8000 comp \+ 40 rare metal → \*\*3000 comp \+ 50 rare metal/);
+  assert.equal(catalog.ARTICLES_DB['Chasseur avec part'].price, '3000 comp + 50 rare metal');
+  assert.deepEqual(JSON.parse(saved), { 'Chasseur avec part': '3000 comp + 50 rare metal' });
+  assert.deepEqual(catalog.getArticlePriceBreakdown('Chasseur avec part'), {
     gg: 0, resources: { comp: 3000, 'rare metal': 50 }
   });
   const manager = new TicketManager({ user: { id: 'bot' } }, new CartManager());
-  assert.equal(manager.getPriceLabel('Chasseur'), '3000 comp + 50 rare metal');
-  manager.cartManager.getCart = async () => [{ article: 'Chasseur', quantity: 2 }];
+  assert.equal(manager.getPriceLabel('Chasseur avec part'), '3000 comp + 50 rare metal');
+  manager.cartManager.getCart = async () => [{ article: 'Chasseur avec part', quantity: 2 }];
   assert.match(await manager.renderCart('ticket'), /6 000 comp \+ 100 rare metal/);
 
   const list = await invoke('list', null, null);
-  assert.match(list[0].content, /\*\*Chasseur\*\* : 3000 comp \+ 50 rare metal/);
+  assert.match(list[0].content, /\*\*Chasseur avec part\*\* : 3000 comp \+ 50 rare metal|\*\*Chasseur avec part\*\*: 3000 comp \+ 50 rare metal/);
   assert.doesNotMatch(list[0].content, /3000 comp \+ 50 rare metal GG coins/);
   const prices = Object.values(catalog.ARTICLES_DB).map(article => article.price);
   try {
@@ -76,17 +76,17 @@ test('/prix modifie le champ price, les calculs et les prix persistés', async (
     Object.values(catalog.ARTICLES_DB).forEach((article, index) => { article.price = prices[index]; });
   }
 
-  const invalid = await invoke('set', 'Chasseur', '3000 comp + erreur');
-  assert.match(invalid[0].content, /Prix invalide/);
-  assert.equal(catalog.ARTICLES_DB.Chasseur.price, '3000 comp + 50 rare metal');
-  const unauthorized = await invoke('set', 'Chasseur', '20 comp', false);
-  assert.match(unauthorized[0].content, /Seul le rôle vendeur/);
+  const invalid = await invoke('set', 'Chasseur avec part', '3000 comp + erreur');
+  assert.match(invalid[0].content, /(?:Prix invalide|Invalid price)/);
+  assert.equal(catalog.ARTICLES_DB['Chasseur avec part'].price, '3000 comp + 50 rare metal');
+  const unauthorized = await invoke('set', 'Chasseur avec part', '20 comp', false);
+  assert.match(unauthorized[0].content, /(?:Seul le rôle vendeur|Only the seller role)/);
 
   failWrite = true;
-  const failed = await invoke('set', 'Chasseur', '4000 comp');
-  assert.match(failed[0].content, /prix précédent a été conservé/);
-  assert.equal(catalog.ARTICLES_DB.Chasseur.price, '3000 comp + 50 rare metal');
-  assert.deepEqual(JSON.parse(saved), { Chasseur: '3000 comp + 50 rare metal' });
+  const failed = await invoke('set', 'Chasseur avec part', '4000 comp');
+  assert.match(failed[0].content, /(?:prix précédent a été conservé|previous price was kept)/);
+  assert.equal(catalog.ARTICLES_DB['Chasseur avec part'].price, '3000 comp + 50 rare metal');
+  assert.deepEqual(JSON.parse(saved), { 'Chasseur avec part': '3000 comp + 50 rare metal' });
   failWrite = false;
 
   const modulePath = require.resolve('../src/data/articleCatalog');
@@ -94,16 +94,16 @@ test('/prix modifie le champ price, les calculs et les prix persistés', async (
   t.after(() => { require.cache[modulePath] = originalModule; });
   delete require.cache[modulePath];
   const reloaded = require('../src/data/articleCatalog');
-  assert.equal(reloaded.ARTICLES_DB.Chasseur.price, '3000 comp + 50 rare metal');
-  assert.deepEqual(reloaded.getArticlePriceBreakdown('Chasseur'), {
+  assert.equal(reloaded.ARTICLES_DB['Chasseur avec part'].price, '3000 comp + 50 rare metal');
+  assert.deepEqual(reloaded.getArticlePriceBreakdown('Chasseur avec part'), {
     gg: 0, resources: { comp: 3000, 'rare metal': 50 }
   });
 
-  saved = JSON.stringify({ Chasseur: 1200 });
+  saved = JSON.stringify({ 'Chasseur avec part': 1200 });
   delete require.cache[modulePath];
   const legacy = require('../src/data/articleCatalog');
-  assert.equal(legacy.ARTICLES_DB.Chasseur.price, 1200);
-  assert.deepEqual(legacy.getArticlePriceBreakdown('Chasseur'), { gg: 1200, resources: {} });
+  assert.equal(legacy.ARTICLES_DB['Chasseur avec part'].price, 1200);
+  assert.deepEqual(legacy.getArticlePriceBreakdown('Chasseur avec part'), { gg: 1200, resources: {} });
   assert.equal(legacy.formatArticlePrice(1200), '1 200 GG coins');
 });
 

@@ -5,17 +5,17 @@ const PRICE_OVERRIDES_FILE = path.join(__dirname, 'article_prices.json');
 
 const ARTICLES_DB = {
   //"Chasseur": { price: "2000 comp + 40 rare metal", label: "Chasseur", cat: "plane" },
-  "Chasseur avec part": { price: "8000 comp + 40 rare metal", label: "Chasseur avec part", cat: "plane" },
+  "Fighter with part": { price: "8000 comp + 40 rare metal", label: "Fighter with part", cat: "plane" },
   //"Torpilleur": { price: "1000 comp + 80 rare metal", label: "Torpilleur", cat: "plane" },
-  "Torpilleur avec part": { price: "11000 comp + 80 rare metal", label: "Torpilleur avec part", cat: "plane" },
+  "Torpedo bomber with part": { price: "11000 comp + 80 rare metal", label: "Torpedo bomber with part", cat: "plane" },
   //"Sea Fighter": { price: "1000 comp + 40 rare metal", label: "Sea Fighter", cat: "plane" },
-  "Sea Fighter avec part": { price: "7000 comp + 40 rare metal", label: "Sea Fighter avec part", cat: "plane" },
+  "Sea Fighter with part": { price: "7000 comp + 40 rare metal", label: "Sea Fighter with part", cat: "plane" },
   //"Bombardier": { price: "18000 comp + 240 rare metal", label: "Bombardier", cat: "plane" },
-  "Bombardier avec part": { price: "23000 comp + 240 rare metal", label: "Bombardier avec part", cat: "plane" },
+  "Bomber with part": { price: "23000 comp + 240 rare metal", label: "Bomber with part", cat: "plane" },
   //"Paratrooper": { price: "2000 comp + 120 rare metal", label: "Paratrooper", cat: "plane" },
-  "Paratrooper avec part": { price: "6000 comp + 120 rare metal", label: "Paratrooper avec part", cat: "plane" },
+  "Paratrooper with part": { price: "6000 comp + 120 rare metal", label: "Paratrooper with part", cat: "plane" },
   //"Rocket Aircraft": { price: "1000 comp + 80 rare metal", label: "Rocket Aircraft", cat: "plane" },
-  "Rocket Aircraft avec part": { price: "8000 comp + 80 rare metal", label: "Rocket Aircraft avec part", cat: "plane" },
+  "Rocket Aircraft with part": { price: "8000 comp + 80 rare metal", label: "Rocket Aircraft with part", cat: "plane" },
   "Large part": { price: "800 sulfur", label: "Large part", cat: "plane", type: "part" },
   "Small part": { price: "800 sulfur", label: "Small part", cat: "plane", type: "part" },
   "Small engine": { price: "800 sulfur", label: "Small engine", cat: "plane", type: "part" },
@@ -31,7 +31,7 @@ const ARTICLES_DB = {
 
   "Battle Tank/Flood": { price: "10000 comp", label: "Battle Tank/Flood", cat: "tank" },
   "Fire Battle Tank / Juggernaut": { price: "15000 comp", label: "Fire Battle Tank / Juggernaut", cat: "tank" },
-  "SPG / Flood stain": { price: "25000 compo", label: "SPG / Flood stain", cat: "tank" },
+  "SPG / Flood stain": { price: "25000 comp", label: "SPG / Flood stain", cat: "tank" },
   "Super Heavy Tank / Cullen predator": { price: "60000 comp", label: "Super Heavy Tank / Cullen predator", cat: "tank" },
   "BT AA": { price: "12000 comp", label: "BT AA", cat: "tank" },
 

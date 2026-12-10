@@ -160,7 +160,7 @@ async function removeLegacyTicketAccess(guild) {
       }
       if (removed) {
         try {
-          await channel.send("🔒 Les anciens accès co-acheteurs partagés retirés de ce ticket doivent être réattribués. Mentionnez à nouveau les co-acheteurs pour leur donner accès.");
+          await channel.send("🔒 Former shared co-buyer access removed from this ticket must be reassigned. Mention co-buyers again to grant them access.");
         } catch (error) {
           console.error(`[temp-role] Impossible de notifier le salon ${channel.id}:`, error);
         }

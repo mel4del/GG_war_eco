@@ -96,7 +96,7 @@ test('regular articles do not open a quantity modal', async () => {
   assert.equal(selection.modal, undefined);
   const confirmation = await checkout(channel);
   assert.equal(confirmation.modalWasShown, false);
-  assert.match(confirmation.response.content, /Récapitulatif de ta commande/);
+  assert.match(confirmation.response.content, /(?:Récapitulatif de ta commande|Order Summary)/);
 });
 
 test('the configured item limit counts vehicles by quantity and each part type once', async () => {
@@ -105,7 +105,7 @@ test('the configured item limit counts vehicles by quantity and each part type o
   await selectAddItem(vehicleLimitChannel, 'Chasseur avec part');
   assert.equal((await selectAddItem(vehicleLimitChannel, 'Bombardier avec part')).response, undefined);
   const extraPart = await selectAddItem(vehicleLimitChannel, 'Small engine');
-  assert.match(extraPart.response.content, /limitée à 3 articles au total/);
+  assert.match(extraPart.response.content, /(?:limitée à 3 articles au total|limited to 3 items in total)/);
 
   const partQuantityChannel = makeChannel('part-quantity-limit-checkout');
   await selectAddItem(partQuantityChannel, 'Chasseur avec part');
@@ -119,7 +119,7 @@ test('the configured item limit counts vehicles by quantity and each part type o
   assert.equal(repeatedEngine.modal.components[0].components[0].value, '12');
 
   const differentPart = await selectAddItem(partQuantityChannel, 'Large part');
-  assert.match(differentPart.response.content, /limitée à 3 articles au total/);
+  assert.match(differentPart.response.content, /(?:limitée à 3 articles au total|limited to 3 items in total)/);
 });
 
 test('le paiement des pièces affiche et suit le sulfur sans total GG trompeur', async () => {
@@ -173,7 +173,7 @@ test('le paiement des pièces affiche et suit le sulfur sans total GG trompeur',
   assert.doesNotMatch(opened.response.content, /Total ressources|Différence/);
 
   const missing = await interact('button', 'send_to_vendor');
-  assert.match(missing.response.content, /Ressources insuffisantes : 4 000 Sulfur/);
+  assert.match(missing.response.content, /(?:Ressources insuffisantes|Insufficient resources)\s*:\s*4 000 Sulfur/);
   assert.doesNotMatch(missing.response.content, /GG/);
 
   const normal = await interact('select', 'select_payment_type', { values: ['normal'], message: {} });
@@ -185,38 +185,38 @@ test('le paiement des pièces affiche et suit le sulfur sans total GG trompeur',
   await interact('select', 'select_payment_type', { values: ['normal'], message: {} });
 
   const submitted = await interact('button', 'send_to_vendor');
-  assert.match(submitted.response.content, /Paiement exact/);
+  assert.match(submitted.response.content, /(?:Paiement exact|Exact payment)/);
   assert.doesNotMatch(submitted.response.content, /GG/);
-  const receipt = messages.find(message => message.content?.includes('Demande de confirmation de paiement'));
+  const receipt = messages.find(message => message.content?.includes('Demande de confirmation de paiement') || message.content?.includes('Payment confirmation request'));
   assert.ok(receipt);
-  assert.match(receipt.content, /\*\*Montant:\*\* \*\*4 000 Sulfur\*\*/);
-  assert.match(receipt.content, /\*\*Paiement à fournir:\*\*\n• \*\*Sulfur:\*\* 4 000/);
+  assert.match(receipt.content, /\*\*(?:Montant|Amount):\*\*\s*\*\*4 000 Sulfur\*\*/);
+  assert.match(receipt.content, /\*\*(?:Paiement à fournir|Payment to provide):\*\*\n• \*\*Sulfur:\*\* 4 000/);
   assert.match(receipt.content, /\*\*Sulfur:\*\* 0 \/ 4 000/);
-  assert.match(receipt.content, /Ressources manquantes : 4 000 Sulfur/);
+  assert.match(receipt.content, /(?:Ressources manquantes|Missing resources)\s*:\s*4 000 Sulfur/);
 
   await interact('modal', 'add_ticket_resource_modal_souffre', {
     member: { roles: { cache: { has: () => true, some: () => true } } },
     fields: { getTextInputValue: () => '4000' }
   });
   assert.match(receipt.content, /\*\*Sulfur:\*\* 4 000 \/ 4 000/);
-  assert.match(receipt.content, /Paiement exact/);
+  assert.match(receipt.content, /(?:Paiement exact|Exact payment)/);
 
   await selectAddItem(channel, 'SPG / Flood stain');
   await selectAddItem(channel, 'LH / Bowhead');
   await interact('button', 'open_payment_modal');
   const mixed = await interact('button', 'open_payment_details');
-  assert.match(mixed.response.content, /44 000 Composants/);
+  assert.match(mixed.response.content, /(?:44 000 Composants|44 000 Components)/);
   assert.match(mixed.response.content, /640 Rare metal/);
   assert.match(mixed.response.content, /4 000 Sulfur/);
   const mixedNormal = await interact('select', 'select_payment_type', { values: ['normal'], message: {} });
-  assert.match(mixedNormal.response.content, /\*\*Composants:\*\* 44 000/);
+  assert.match(mixedNormal.response.content, /\*\*(?:Composants|Components):\*\*\s*44 000/);
   assert.match(mixedNormal.response.content, /\*\*Rare metal:\*\* 640/);
   assert.match(mixedNormal.response.content, /\*\*Sulfur:\*\* 4 000/);
   const mixedSubmitted = await interact('button', 'send_to_vendor');
-  assert.match(mixedSubmitted.response.content, /Paiement exact/);
+  assert.match(mixedSubmitted.response.content, /(?:Paiement exact|Exact payment)/);
   assert.doesNotMatch(mixedSubmitted.response.content, /GG|Surpaiement/);
-  const mixedReceipt = messages.findLast(message => message.content?.includes('Demande de confirmation de paiement'));
-  assert.match(mixedReceipt.content, /\*\*Composants:\*\* 0 \/ 44 000/);
+  const mixedReceipt = messages.findLast(message => message.content?.includes('Demande de confirmation de paiement') || message.content?.includes('Payment confirmation request'));
+  assert.match(mixedReceipt.content, /\*\*(?:Composants|Components):\*\*\s*0 \/ 44 000/);
   assert.match(mixedReceipt.content, /\*\*Rare metal:\*\* 0 \/ 640/);
   assert.match(mixedReceipt.content, /\*\*Sulfur:\*\* 0 \/ 4 000/);
 });

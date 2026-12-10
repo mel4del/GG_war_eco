@@ -92,14 +92,14 @@ test('LH et Bowhead partagent une ligne et les images manquantes sont signalées
   const articles = [{ id: 'LH / Bowhead', label: 'LH / Bowhead' }];
 
   await manager.sendArticleCatalog(channel, articles);
-  assert.doesNotMatch(messages[0].content, /Image non disponible/);
+  assert.doesNotMatch(messages[0].content, /Image (?:non disponible|not available)/i);
   const twoImages = messages[0].files[0].attachment;
   assert.equal((await sharp(twoImages).metadata()).height, 355);
 
   messages.length = 0;
   hideBowhead = true;
   await manager.sendArticleCatalog(channel, articles);
-  assert.match(messages[0].content, /Image non disponible : Bowhead/);
+  assert.match(messages[0].content, /Image (?:non disponible|not available)\s*:?\s*Bowhead/i);
   assert.notDeepEqual(messages[0].files[0].attachment, twoImages);
 });
 
@@ -112,7 +112,7 @@ test('sans permission de joindre des fichiers, le catalogue reste lisible en tex
   const manager = new TicketManager({ user: { id: 'bot' } }, new CartManager());
   await manager.sendArticleCatalog(channel, [{ id: 'Chasseur avec part', label: 'Chasseur avec part' }]);
   assert.equal(messages[0].files, undefined);
-  assert.match(messages[0].content, /ne peut pas joindre les images/);
+  assert.match(messages[0].content, /(?:ne peut pas joindre les images|cannot attach images)/i);
   assert.match(messages[0].content, /\*\*Chasseur avec part\*\* — 8000 comp \+ 40 rare metal/);
 });
 
@@ -144,12 +144,12 @@ test('le catalogue précède le menu et un échec ne bloque pas le ticket', asyn
   assert.equal((await manager.createTicket(interaction, 'plane')).created, true);
   assert.equal(messages.length, 2);
   assert.ok(messages[0].files);
-  assert.match(messages[1].content, /Selection des articles/);
+  assert.match(messages[1].content, /(?:Selection des articles|Item Selection)/i);
   assert.equal(messages[1].components[0].components[0].data.custom_id, 'add_item');
 
   messages.length = 0;
   failCatalog = true;
   assert.equal((await manager.createTicket(interaction, 'tank')).created, true);
-  assert.match(messages[0].content, /catalogue illustré n’a pas pu être affiché/);
+  assert.match(messages[0].content, /(?:catalogue illustré n’a pas pu être affiché|illustrated catalog could not be displayed)/i);
   assert.equal(messages[0].components[0].components[0].data.custom_id, 'add_item');
 });

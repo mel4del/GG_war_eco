@@ -116,7 +116,7 @@ test('la validation du panier préserve le rôle créé avant la numérotation',
   };
   await addUserToTemporaryRole(ticket, 'buyer-a');
   const role = getTemporaryRole(guild, ticket.id);
-  t.mock.method(CartManager.prototype, 'getCart', async () => [{ article: 'Chasseur', quantity: 1 }]);
+  t.mock.method(CartManager.prototype, 'getCart', async () => [{ article: 'Chasseur avec part', quantity: 1 }]);
   t.mock.method(TicketManager.prototype, 'getNextTicketNumber', async () => 1);
   const interaction = {
     isButton: () => true,
@@ -159,7 +159,7 @@ test('la migration retire uniquement les anciens accès des tickets et préserve
   for (const ticket of [first, second]) {
     assert.equal(ticket.permissionOverwrites.cache.has('legacy'), false);
     assert.equal(ticket.permissionOverwrites.cache.has('other'), true);
-    assert.match(ticket.messages[0], /Mentionnez à nouveau/);
+    assert.match(ticket.messages[0], /(?:Mentionnez à nouveau|Mention co-buyers again)/);
   }
   assert.equal(unrelated.permissionOverwrites.cache.has('legacy'), true);
   assert.equal(roles.has('legacy'), true);

@@ -101,14 +101,14 @@ class TicketManager {
       if (canAttach) {
         const attachment = await renderArticleCatalog(page);
         await channel.send({
-          content: `📷 **Catalogue des articles**${missing.length ? `\n⚠️ Image non disponible : ${missing.join(', ')}.` : ''}`,
+          content: `📷 **Item Catalog**${missing.length ? `\n⚠️ Image not available: ${missing.join(', ')}.` : ''}`,
           files: [{ attachment, name: `catalogue-${pageIndex + 1}.png` }]
         });
       } else {
         await channel.send({
-          content: `📷 **Catalogue des articles**\n⚠️ Le bot ne peut pas joindre les images.\n\n${page.map(article =>
+          content: `📷 **Item Catalog**\n⚠️ The bot cannot attach images.\n\n${page.map(article =>
             `**${article.label}** — ${article.price}`
-          ).join('\n')}${missing.length ? `\n⚠️ Image non disponible : ${missing.join(', ')}.` : ''}`
+          ).join('\n')}${missing.length ? `\n⚠️ Image not available: ${missing.join(', ')}.` : ''}`
         });
       }
     }
@@ -117,7 +117,7 @@ class TicketManager {
   async renderCart(userId) {
     const cart = await this.cartManager.getCart(userId);
     const total = { gg: 0, resources: {} };
-    let txt = '🛒 **Ton panier**\n\n';
+    let txt = '🛒 **Your cart**\n\n';
     let hasItems = false;
     const unpricedParts = [];
     for (let a of this.getArticles()) {
@@ -132,7 +132,7 @@ class TicketManager {
           hasItems = true;
           continue;
         }
-        if (!breakdown) throw new Error(`Prix invalide pour l'article ${a.id} : ${price}`);
+        if (!breakdown) throw new Error(`Invalid price for item ${a.id}: ${price}`);
 
         total.gg += breakdown.gg * qty;
         for (const [resource, quantity] of Object.entries(breakdown.resources)) {
@@ -143,7 +143,7 @@ class TicketManager {
       }
     }
 
-    if (!hasItems) return '🛒 **Ton panier est vide.**\nClique sur ➕ pour ajouter des véhicules.';
+    if (!hasItems) return '🛒 **Your cart is empty.**\nClick ➕ to add items.';
 
     const totalParts = [];
     if (total.gg > 0) totalParts.push(`${formatNumber(total.gg)} GG coins`);
@@ -151,10 +151,10 @@ class TicketManager {
       totalParts.push(`${formatNumber(quantity)} ${resource}`);
     }
     if (totalParts.length || unpricedParts.length === 0) {
-      txt += `\n💰 **Total : ${totalParts.join(' + ')}**`;
+      txt += `\n💰 **Total: ${totalParts.join(' + ')}**`;
     }
     if (unpricedParts.length) {
-      txt += `\n⚠️ Prix à définir pour : ${unpricedParts.join(', ')}. Ces pièces ne sont pas incluses dans le total.`;
+      txt += `\n⚠️ Price to be set for: ${unpricedParts.join(', ')}. These parts are not included in the total.`;
     }
     return txt;
   }
@@ -295,22 +295,22 @@ class TicketManager {
 
     const addMenu = new StringSelectMenuBuilder()
       .setCustomId('add_item')
-      .setPlaceholder('Ajouter un article')
+      .setPlaceholder('Add an item')
       .addOptions(allOptions);
 
     const removeMenu = new StringSelectMenuBuilder()
       .setCustomId('remove_item')
-      .setPlaceholder('Retirer un article')
+      .setPlaceholder('Remove an item')
       .addOptions(allOptions);
 
     const checkoutBtn = new ButtonBuilder()
       .setCustomId('checkout')
-      .setLabel('✅ Valider le panier')
+      .setLabel('✅ Checkout')
       .setStyle(ButtonStyle.Success);
 
     const closeTicketBtn = new ButtonBuilder()
       .setCustomId('close_ticket')
-      .setLabel('🗑️ Supprimer le ticket')
+      .setLabel('🗑️ Delete ticket')
       .setStyle(ButtonStyle.Danger);
 
     const addRow = new ActionRowBuilder().addComponents(addMenu);
@@ -323,10 +323,10 @@ class TicketManager {
         await this.sendArticleCatalog(channel, availableArticles);
       } catch (error) {
         console.error('[catalogue] Impossible d’afficher le catalogue :', error);
-        catalogWarning = '\n\n⚠️ Le catalogue illustré n’a pas pu être affiché. Contactez un administrateur.';
+        catalogWarning = '\n\n⚠️ The illustrated catalog could not be displayed. Please contact an administrator.';
       }
       await channel.send({
-        content: `<@${user.id}> Ton ticket a été créé — bienvenue !\n\n🧾 **Selection des articles**\n\n${await this.renderCart(channel.id)}${catalogWarning}`,
+        content: `<@${user.id}> Your ticket has been created — welcome!\n\n🧾 **Item Selection**\n\n${await this.renderCart(channel.id)}${catalogWarning}`,
         components: [addRow, removeRow, checkoutRow]
       });
 
