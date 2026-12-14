@@ -7,7 +7,7 @@ const handleButtons = require('../src/interactions/buttons');
 const CartManager = require('../src/managers/CartManager');
 
 async function setup(t, channelId) {
-  t.mock.method(CartManager.prototype, 'getCart', async () => [{ article: 'Chasseur avec part', quantity: 1 }]);
+  t.mock.method(CartManager.prototype, 'getCart', async () => [{ article: 'Fighter with part', quantity: 1 }]);
   const messages = [];
   const guild = {
     members: {
@@ -150,7 +150,12 @@ test('les confirmations simultanées, répétées ou après une erreur ne double
   let summaries = 0;
   const edits = [];
   const isSummary = (message) => message.components?.[0]?.toJSON?.().components?.[0]?.custom_id === 'complete_order';
-  channel.edit = async (options) => { edits.push(options); channel.parentId = options.parent; };
+  channel.edit = async (options) => {
+    if (options.parent) {
+      edits.push(options);
+      channel.parentId = options.parent;
+    }
+  };
   const files = new Map();
   let paidLog = '[]';
   const originalReadFile = fs.readFile.bind(fs);
@@ -198,6 +203,12 @@ test('les confirmations simultanées, répétées ou après une erreur ne double
   const review = await interact('button', 'review_special_payment', { member: seller, message: proposal });
   await interact('button', review.response.components[0].toJSON().components[0].custom_id, { member: seller });
   const receipt = messages[2];
+  for (const quantity of ['125', '75']) {
+    await interact('modal', 'add_ticket_resource_modal_composants', {
+      member: seller,
+      fields: { getTextInputValue: () => quantity }
+    });
+  }
   const first = interact('button', 'confirm_payment', { member: seller, message: receipt });
   await started;
   const concurrent = await interact('button', 'confirm_payment', { member: seller, message: receipt });
@@ -205,6 +216,9 @@ test('les confirmations simultanées, répétées ou après une erreur ne double
   releaseFetch();
   await first;
   assert.equal(apiCalls, 1);
+  const recordedPayment = JSON.parse(paidLog)[0];
+  assert.equal(recordedPayment.unquantifiedPayment, true);
+  assert.deepEqual(recordedPayment.addedResources, { composants: 200 });
   summaries = messages.filter(isSummary).length;
   assert.equal(summaries, 1);
   assert.equal(edits.length, 1);

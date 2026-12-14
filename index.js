@@ -63,6 +63,7 @@ const buttonsHandler = require("./src/interactions/buttons");
 const commandsHandler = require("./src/interactions/commands");
 const { isTicketChannel, extractMentions } = require("./src/data/ticketAccessManager");
 const { addUserToTemporaryRole, removeLegacyTicketAccess } = require("./src/data/temporaryRoleManager");
+const { handleChannelCategoryUpdate } = require("./src/data/categorySyncManager");
 console.log("✅ Handlers chargés");
 
 const resolvedToken = process.env.DISCORD_TOKEN;
@@ -154,6 +155,15 @@ client.on("messageCreate", async (message) => {
     }
   } catch (err) {
     console.error(`[ticket-access] ❌ Erreur générale dans messageCreate:`, err.message);
+  }
+});
+
+// 🔄 Listener pour synchroniser automatiquement les rôles lors d'un changement de catégorie
+client.on(Events.ChannelUpdate, async (oldChannel, newChannel) => {
+  try {
+    await handleChannelCategoryUpdate(oldChannel, newChannel);
+  } catch (err) {
+    console.error("[category-sync] ❌ Erreur lors de la synchronisation de catégorie:", err.message);
   }
 });
 

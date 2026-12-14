@@ -12,6 +12,7 @@ const { lockPayment, unlockPayment } = require("../data/paymentLockManager");
 const { claimPayment, completePayment } = require("../data/paymentClaimManager");
 const { createTemporaryRole, grantRoleAccessToChannel, getTemporaryRole, deleteTemporaryRole } = require("../data/temporaryRoleManager");
 const { ORDER_SUMMARY_CATEGORY_ID, COMPLETED_ORDER_CATEGORY_ID, isInCategoryFamily, moveToCategory } = require("../data/orderCategories");
+const { syncCategoryRoles } = require("../data/categorySyncManager");
 
 // instance unique pour conserver les paniers entre interactions
 const cartManager = new CartManager();
@@ -1229,17 +1230,17 @@ module.exports = async (interaction, client) => {
       console.error('[tickets] Erreur lors du déplacement du ticket:', err);
     }
 
-    // 4. CRÉER ET ACCORDER LE RÔLE TEMPORAIRE AU TICKET
+    // 4. Synchroniser les rôles de la catégorie paiement et accorder le rôle temporaire
     try {
       await new Promise(resolve => setTimeout(resolve, 300)); // Petit délai pour que Discord synchronise
-      
-      // Appliquer les permissions de base (propriétaire, bot, vendeur, everyone)
-      await interaction.channel.edit({ permissionOverwrites: overwrites });
-      console.log(`[ticket-access] ✅ Permissions de base appliquées après déplacement`);
-      
-      // Créer et accorder le rôle temporaire (cela résout le problème des permissions qui s'étreignent)
-      await new Promise(resolve => setTimeout(resolve, 200));
+
+      // Créer le rôle temporaire s'il n'existe pas encore
       const tempRole = await createTemporaryRole(interaction.guild, interaction.channel.id);
+
+      // Synchroniser les rôles du ticket avec la catégorie paiement
+      await syncCategoryRoles(interaction.channel, channelUpdates.parent);
+      console.log(`[ticket-access] ✅ Rôles synchronisés avec la catégorie paiement`);
+
       if (tempRole && await grantRoleAccessToChannel(interaction.channel, tempRole)) {
         console.log(`[temp-role] ✅ Rôle temporaire ${tempRole.name} accordé au ticket`);
       }
@@ -1592,7 +1593,8 @@ module.exports = async (interaction, client) => {
         const requiredSum = Number(session?.total) || 0;
         const parsedProvidedSum = Number(session?.providedSum);
         const providedSum = Number.isFinite(parsedProvidedSum) ? parsedProvidedSum : requiredSum;
-        const paidResources = { ...(session?.paymentResources || {}) };
+        const unquantifiedPayment = typeof session?.receipt?.required === 'string';
+        const paidResources = unquantifiedPayment ? {} : { ...(session?.paymentResources || {}) };
         for (const [resourceKey, quantity] of Object.entries(session?.additionalResources || {})) {
           paidResources[resourceKey] = (Number(paidResources[resourceKey]) || 0) + (Number(quantity) || 0);
         }
@@ -1608,6 +1610,8 @@ module.exports = async (interaction, client) => {
           requiredSum,
           providedSum,
           resources: paidResources,
+          addedResources: { ...(session.additionalResources || {}) },
+          unquantifiedPayment,
           articles: paidArticles,
           confirmedBy: interaction.user.id,
           confirmedAt: new Date().toISOString()
@@ -1696,12 +1700,15 @@ module.exports = async (interaction, client) => {
 
       // Le ticket devient le récépissé : il est renommé et déplacé dans la catégorie des résumés
       try {
-        await moveToCategory(interaction.guild, ORDER_SUMMARY_CATEGORY_ID, (parentId) => interaction.channel.edit({
-          name: summaryChannelName,
-          parent: parentId,
-          lockPermissions: false,
-          reason: `Paiement validé par ${interaction.user.id}`
-        }));
+        await moveToCategory(interaction.guild, ORDER_SUMMARY_CATEGORY_ID, async (parentId) => {
+          await interaction.channel.edit({
+            name: summaryChannelName,
+            parent: parentId,
+            lockPermissions: false,
+            reason: `Paiement validé par ${interaction.user.id}`
+          });
+          await syncCategoryRoles(interaction.channel, parentId);
+        });
       } catch (err) {
         console.error('[payments] ❌ Impossible de déplacer le ticket dans la catégorie des résumés:', err);
         await interaction.channel.send({
@@ -1746,10 +1753,13 @@ module.exports = async (interaction, client) => {
       }
 
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-      await moveToCategory(interaction.guild, COMPLETED_ORDER_CATEGORY_ID, (parentId) => channel.setParent(parentId, {
-        lockPermissions: false,
-        reason: `Commande produite et réceptionnée, confirmée par ${interaction.user.id}`
-      }));
+      await moveToCategory(interaction.guild, COMPLETED_ORDER_CATEGORY_ID, async (parentId) => {
+        await channel.setParent(parentId, {
+          lockPermissions: false,
+          reason: `Commande produite et réceptionnée, confirmée par ${interaction.user.id}`
+        });
+        await syncCategoryRoles(channel, parentId);
+      });
       try {
         const closeSummaryBtn = new ButtonBuilder()
           .setCustomId('close_ticket')

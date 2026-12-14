@@ -65,9 +65,11 @@ async function readPaidTickets() {
   try {
     const txt = await fs.readFile(PAID_TICKETS_FILE, 'utf8');
     const parsed = JSON.parse(txt);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) throw new Error('Invalid paid tickets data');
+    return parsed;
   } catch (e) {
-    return [];
+    if (e.code === 'ENOENT') return [];
+    throw e;
   }
 }
 
@@ -84,13 +86,12 @@ function extractResourcesFromSummaryText(content) {
   const lines = String(content || '').split('\n');
   for (const rawLine of lines) {
     const line = rawLine.toLowerCase();
-
-    // Recherche du nombre après le nom de la ressource (format: **Ressource:** 10 000)
-    const match = rawLine.match(/:\*\*?\s*([\d\s]+)/) || rawLine.match(/:\s*([\d\s]+)/);
+    if (!/\((?:added|ajouté(?:e)?s?)\)/i.test(line)) continue;
+    const match = rawLine.match(/:\*{0,2}[ \t]*([\d \u00a0\u202f]+)/);
     const value = match ? parseNumber(match[1]) : 0;
 
-    if (line.includes('composant')) totals.composants += value;
-    if (line.includes('souffre') || line.includes('sulfur')) totals.souffre += value;
+    if (line.includes('composant') || line.includes('component')) totals.composants += value;
+    if (line.includes('souffre') || line.includes('soufre') || line.includes('sulfur')) totals.souffre += value;
     if (line.includes('pcmat')) totals.pcmat += value;
     if (line.includes('rmat')) totals.rmat += value;
     if (line.includes('hemat')) totals.hemat += value;
@@ -142,6 +143,7 @@ function parseSummaryMessage(content, fallbackTimestamp) {
     requiredSum: providedSum,
     providedSum,
     resources: extractResourcesFromSummaryText(paymentBlock),
+    hasRecordedAdditions: /\((?:added|ajouté(?:e)?s?)\)/i.test(paymentBlock),
     articles: extractArticlesFromSummaryText(text),
     confirmedBy: null,
     confirmedAt: fallbackTimestamp || null
@@ -182,9 +184,7 @@ async function readSummaryCategoryTickets(guild) {
       parsed.guildId = guild.id;
       parsed.channelId = channel.id;
 
-      if ((Number(parsed.providedSum) || 0) > 0) {
-        tickets.push(parsed);
-      }
+      tickets.push(parsed);
     } catch (e) {
       // ignore unreadable channels/messages
     }
@@ -822,15 +822,24 @@ module.exports = (client) => {
         rare_metal: 0
       };
 
-      let totalProvided = 0;
-      let totalRequired = 0;
+      let paidTickets;
+      try {
+        paidTickets = await readPaidTickets();
+      } catch (error) {
+        console.error('[reports] Impossible de lire les ressources enregistrées :', error);
+        return await interaction.editReply({ content: '❌ Could not read recorded payment resources. Please contact an administrator.' });
+      }
+      const recordedByChannel = new Map(
+        paidTickets.filter(ticket => ticket.guildId === interaction.guild.id && ticket.channelId)
+          .map(ticket => [ticket.channelId, ticket])
+      );
       const articleTotals = {};
+      let unknownAdditions = 0;
 
       for (const ticket of guildPaid) {
-        totalProvided += Number(ticket.providedSum) || 0;
-        totalRequired += Number(ticket.requiredSum) || 0;
-
-        const resources = ticket.resources || {};
+        const recorded = recordedByChannel.get(ticket.channelId);
+        const resources = recorded?.addedResources || ticket.resources || {};
+        if (!recorded?.addedResources && !ticket.hasRecordedAdditions) unknownAdditions++;
         for (const key of Object.keys(resourceTotals)) {
           resourceTotals[key] += Number(resources[key]) || 0;
         }
@@ -840,7 +849,6 @@ module.exports = (client) => {
         }
       }
 
-      const delta = totalProvided - totalRequired;
       const paidCount = guildPaid.length;
 
       const firstAt = guildPaid
@@ -861,11 +869,7 @@ module.exports = (client) => {
         '📊 **War Eco Report (paid tickets)**',
         '',
         `🎫 Paid tickets: **${formatNumber(paidCount)}**`,
-        `💰 Total received: **${formatNumber(totalProvided)} GG**`,
-        `🧾 Total expected: **${formatNumber(totalRequired)} GG**`,
-        `➕ Overall difference: **${delta >= 0 ? '+' : ''}${formatNumber(delta)} GG**`,
-        '',
-        '📦 **Resources received**',
+        '📦 **Resources added manually**',
         `• Components: **${formatNumber(resourceTotals.composants)}**`,
         `• Sulfur: **${formatNumber(resourceTotals.souffre)}**`,
         `• PCmat: **${formatNumber(resourceTotals.pcmat)}**`,
@@ -873,6 +877,9 @@ module.exports = (client) => {
         `• Hemat: **${formatNumber(resourceTotals.hemat)}**`,
         `• Rare metal: **${formatNumber(resourceTotals.rare_metal)}**`,
       ];
+      if (unknownAdditions > 0) {
+        contentLines.push(`⚠️ Manual additions could not be verified for ${formatNumber(unknownAdditions)} older ticket(s).`);
+      }
 
       const articleEntries = Object.entries(articleTotals)
         .filter(([_, qty]) => qty > 0)

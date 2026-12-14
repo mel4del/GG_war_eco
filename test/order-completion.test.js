@@ -222,7 +222,19 @@ test('des déplacements simultanés ne créent qu’une seule catégorie de seco
   assert.deepEqual(parents, ['created-1', 'created-1']);
 });
 
-test('le bilan conserve les résumés déplacés, y compris dans les catégories de secours', async () => {
+test('le bilan compte uniquement les ajouts manuels, y compris dans les catégories de secours', async (t) => {
+  const fs = require('fs').promises;
+  const originalReadFile = fs.readFile.bind(fs);
+  t.mock.method(fs, 'readFile', async (file, ...args) => {
+    if (String(file).endsWith('paid_tickets.json')) {
+      return JSON.stringify([
+        { guildId: 'guild', channelId: 'waiting', resources: { composants: 1200, rare_metal: 7 }, addedResources: { composants: 200, rare_metal: 7 } },
+        { guildId: 'guild', channelId: 'completed', resources: { composants: 1500 }, addedResources: {} },
+        { guildId: 'other-guild', channelId: 'completed', resources: { composants: 99999 } }
+      ]);
+    }
+    return originalReadFile(file, ...args);
+  });
   let handler;
   const client = {
     user: { id: 'bot' },
@@ -234,21 +246,21 @@ test('le bilan conserve les résumés déplacés, y compris dans les catégories
   guild.client = client;
   category('overflow-2', 'résumés 2');
   category('completed-overflow', 'commandes terminées 2');
-  const summaryChannel = (id, parentId, amount) => ({
+  const summaryChannel = (id, parentId, amount, payment = '') => ({
     id,
     parentId,
     type: ChannelType.GuildText,
     messages: {
       fetch: async () => new Collection([['message', {
         author: { id: 'bot' },
-        content: `📋 **Résumé de transaction**\n**Achat réalisé:**\n• Chasseur x1\n**Paiement fourni:**\n**Total:** ${amount} GG`,
+        content: `📋 **Résumé de transaction**\n**Achat réalisé:**\n• Chasseur x1\n**Paiement fourni:**\n${payment}\n**Total:** ${amount} GG`,
         createdTimestamp: Date.now()
       }]])
     }
   });
-  cache.set('waiting', summaryChannel('waiting', SUMMARY_CATEGORY, 100));
-  cache.set('completed', summaryChannel('completed', COMPLETED_CATEGORY, 200));
-  cache.set('waiting-overflow', summaryChannel('waiting-overflow', 'overflow-2', 300));
+  cache.set('waiting', summaryChannel('waiting', SUMMARY_CATEGORY, 100, '• **Components:** 999'));
+  cache.set('completed', summaryChannel('completed', COMPLETED_CATEGORY, 0, '• **Components:** 1 500\n• **Sulfur:** 20'));
+  cache.set('waiting-overflow', summaryChannel('waiting-overflow', 'overflow-2', 300, '• **composants:** 300\n• **Components (added):** 50'));
   cache.set('completed-overflow-channel', summaryChannel('completed-overflow-channel', 'completed-overflow', 400));
   cache.set('other', summaryChannel('other', 'different', 500));
   const interaction = {
@@ -262,7 +274,12 @@ test('le bilan conserve les résumés déplacés, y compris dans les catégories
   };
   await handler(interaction);
   assert.match(interaction.response.content, /(?:Tickets payés|Paid tickets): \*\*4\*\*/);
-  assert.match(interaction.response.content, /(?:Total reçu|Total received): \*\*1 000 GG\*\*/);
+  assert.match(interaction.response.content, /Components: \*\*250\*\*/);
+  assert.match(interaction.response.content, /Sulfur: \*\*0\*\*/);
+  assert.match(interaction.response.content, /Rare metal: \*\*7\*\*/);
+  assert.match(interaction.response.content, /Chasseur: \*\*4\*\*/);
+  assert.match(interaction.response.content, /could not be verified for 1 older ticket/);
+  assert.doesNotMatch(interaction.response.content, /\bGG\b/);
 });
 
 test('plusieurs catégories de commandes terminées sont remplies successivement et reconnues', async () => {

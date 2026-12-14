@@ -28,7 +28,7 @@ Discord limite une catégorie à 50 salons. Vous pouvez renseigner plusieurs cat
 
 Le résumé contient le bouton « Commande produite et réceptionnée ». Seul un vendeur peut l'utiliser, après réception des articles par le client, pour déplacer ce récépissé vers la catégorie « commande terminée » (`1576891109714559167` par défaut, ou configurable via `COMPLETED_ORDER_CATEGORY_IDS` dans le `.env`). Les récépissés créés avant cette mise à jour ne sont pas modifiés.
 
-La commande `/war_eco_recu` inclut les résumés de toutes les catégories configurées et de leurs catégories de secours.
+La commande `/war_eco_recu` inclut les résumés de toutes les catégories configurées et de leurs catégories de secours. Elle additionne uniquement les ressources ajoutées manuellement par un vendeur avec « Add resources », sans les quantités préremplies ou saisies dans le paiement. Ces ajouts sont enregistrés dans `src/data/paid_tickets.json` : conservez ce fichier lors des mises à jour. Pour les anciens tickets, le bilan utilise uniquement les ajouts explicitement indiqués dans le résumé et signale ceux dont les ajouts ne peuvent pas être vérifiés.
 
 ## Co-acheteurs
 

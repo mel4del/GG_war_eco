@@ -185,5 +185,11 @@ module.exports = {
   resolveCategoryIds,
   getCategoryFamilyIds,
   isInCategoryFamily,
-  moveToCategory
+  moveToCategory,
+  get syncCategoryRoles() {
+    return require('./categorySyncManager').syncCategoryRoles;
+  },
+  get buildSynchronizedOverwrites() {
+    return require('./categorySyncManager').buildSynchronizedOverwrites;
+  }
 };

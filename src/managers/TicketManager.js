@@ -11,6 +11,7 @@ const path = require('path');
 const { getDisabledSaleCategories } = require("../interactions/commands");
 const { ARTICLES_DB, getArticlePrice, formatArticlePrice, parseArticlePrice } = require("../data/articleCatalog");
 const { renderArticleCatalog } = require("../messages/articleCatalog");
+const { syncCategoryRoles } = require("../data/categorySyncManager");
 
 // Helper: format number with spaces (e.g. 10000 -> "10 000")
 const formatNumber = (n) => n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
@@ -265,6 +266,15 @@ class TicketManager {
 
     // Ensure the cart is empty for this new channel
     await this.cartManager.clearCart(channel.id);
+
+    // Synchroniser les rôles avec la catégorie initiale si configurée
+    if (categoryId) {
+      try {
+        await syncCategoryRoles(channel, categoryId);
+      } catch (syncErr) {
+        console.warn(`[tickets] ⚠️ Avertissement lors de la synchronisation initiale des rôles:`, syncErr.message);
+      }
+    }
 
     try {
       const cart = await this.cartManager.getCart(channel.id);
