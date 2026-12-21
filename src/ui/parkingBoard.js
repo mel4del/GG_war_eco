@@ -91,27 +91,27 @@ const buildContent = (state) => {
   const lines = [
     "PARKING_BOARD_V1",
     "",
-    "**Parking vehicules (15 places)**",
-    "Choisis BT/FBT/SPG, renseigne ton regiment, puis garde ton timer actif (48h).",
+    "**Vehicle Parking (15 slots)**",
+    "Choose BT/FBT/SPG, enter your regiment, and keep your timer active (48h).",
     ""
   ];
 
   for (let i = 0; i < MAX_SLOTS; i += 1) {
     const slot = slots[i];
     if (!slot) {
-      lines.push(`${i + 1}. Libre`);
+      lines.push(`${i + 1}. Available`);
       continue;
     }
 
     const regimentTxt = slot.regiment ? ` | Reg: ${slot.regiment}` : "";
     const timerTxt = formatRemaining(slot.expiresAt);
     const refTxt = slot.slotId ? ` [${slot.slotId.slice(-4)}]` : "";
-    const usedTag = slot.inUse ? " 🚀 EN UTIL" : "";
+    const usedTag = slot.inUse ? " 🚀 IN USE" : "";
     lines.push(`${i + 1}. ${slot.vehicle}${refTxt}${usedTag} - <@${slot.userId}>${regimentTxt} | Timer: ${timerTxt}`);
   }
 
   lines.push("");
-  lines.push(`Occupes: ${slots.length}/${MAX_SLOTS}`);
+  lines.push(`Occupied: ${slots.length}/${MAX_SLOTS}`);
   lines.push(`BT: ${counts.BT} | FBT: ${counts.FBT} | SPG: ${counts.SPG}`);
 
   return lines.join("\n");
@@ -142,28 +142,28 @@ const buildComponents = (state) => {
   const utilityRow = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("parking_refresh_timer")
-      .setLabel("Refresh mon tank (48h)")
+      .setLabel("Refresh my tank (48h)")
       .setStyle(ButtonStyle.Success),
     new ButtonBuilder()
       .setCustomId("parking_leave")
-      .setLabel("Retirer ma place")
+      .setLabel("Leave spot")
       .setStyle(ButtonStyle.Danger)
       .setDisabled(!hasAny),
     new ButtonBuilder()
       .setCustomId("parking_refresh")
-      .setLabel("Actualiser")
+      .setLabel("Refresh")
       .setStyle(ButtonStyle.Secondary)
   );
 
   const adminRow = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("parking_mark_inuse")
-      .setLabel("🚀 Marquer en utilisation")
+      .setLabel("🚀 Mark in use")
       .setStyle(ButtonStyle.Primary)
       .setDisabled(!hasAny),
     new ButtonBuilder()
       .setCustomId("parking_clear_all")
-      .setLabel("🗑️ Vider tout")
+      .setLabel("🗑️ Clear all")
       .setStyle(ButtonStyle.Danger)
       .setDisabled(!hasAny)
   );

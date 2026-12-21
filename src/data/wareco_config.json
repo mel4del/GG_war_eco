@@ -1,0 +1,20 @@
+{
+  "prices": {
+    "override_enabled": false,
+    "default_multiplier": 1.0
+  },
+  "limits": {
+    "max_vehicles_per_order": 3,
+    "max_special_price": 200000,
+    "max_payment_validators": 2
+  },
+  "parking": {
+    "image_path": "assets/delivery_point.png",
+    "max_slots": 15
+  },
+  "payment": {
+    "allow_special_payment": true,
+    "payment_message_count": 1,
+    "prevent_duplicate_validation": true
+  }
+}
